@@ -1,0 +1,143 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using Newtonsoft.Json.Linq;
+using NUnit.Framework;
+using UnityAiBridge.Editor.Dispatching;
+using UnityAiBridge.Editor.Journal;
+using UnityAiBridge.Editor.Registry;
+using UnityAiBridge.Editor.Security;
+using UnityAiBridge.Editor.Tests.Journal;
+using UnityAiBridge.Protocol;
+using UnityAiBridge.Sdk;
+using UnityEditor;
+
+namespace UnityAiBridge.Editor.Tests.Dispatching
+{
+    /// <summary>
+    /// A dispatcher with its journal in a temporary folder, and the ways to put it through a domain reload
+    /// and a restart of the editor without doing either.
+    /// </summary>
+    internal sealed class DispatcherHarness : IDisposable
+    {
+        private const int Long = 60000;
+        private const int WaitMs = 5000;
+
+        private readonly string _prefsKey;
+        private readonly List<MainThreadDispatcher> _abandoned = new List<MainThreadDispatcher>();
+        private int _wakes;
+
+        /// <param name="tools">Tool methods with the attributes to register them with.</param>
+        public DispatcherHarness(string prefsKey, IEnumerable<(System.Reflection.MethodInfo, BridgeToolAttribute)> tools)
+        {
+            _prefsKey = prefsKey;
+            EditorPrefs.DeleteKey(prefsKey);
+            Policy = new AccessPolicy(prefsKey);
+            Invoker = new ToolInvoker(ToolRegistry.Build(tools), Policy);
+            Store = new TestStore();
+            Create();
+        }
+
+        public TestStore Store { get; }
+
+        /// <summary>For the dispatcher of the next domain.</summary>
+        public int TakeOverGraceMs { get; set; }
+
+        public AccessPolicy Policy { get; }
+
+        public ToolInvoker Invoker { get; }
+
+        public MainThreadDispatcher Dispatcher { get; private set; }
+
+        public EditorStateTracker State { get; private set; }
+
+        /// <summary>Everything that the senders of commands have got.</summary>
+        public BlockingCollection<BridgeMessage> Answers { get; } = new BlockingCollection<BridgeMessage>();
+
+        /// <summary>How many times the editor was asked for an update.</summary>
+        public int Wakes => Volatile.Read(ref _wakes);
+
+        public List<ResultMessage> Results => Answers.OfType<ResultMessage>().ToList();
+
+        public void Enqueue(string requestId, string tool, JObject args = null, int timeoutMs = Long)
+        {
+            Dispatcher.Enqueue(requestId, Invoker.Prepare(tool, args), timeoutMs, Answers.Add);
+        }
+
+        public void Update(int times = 1)
+        {
+            for (var i = 0; i < times; i++)
+            {
+                Dispatcher.Update();
+            }
+        }
+
+        /// <summary>Waits for an answer that a background thread sends.</summary>
+        public ResultMessage Take()
+        {
+            Assert.That(Answers.TryTake(out var message, WaitMs), Is.True, "No answer.");
+            return (ResultMessage)message;
+        }
+
+        /// <summary>Asks about a command as a client that has nothing to do with it.</summary>
+        public QueryResultMessage Query(string requestId, List<BridgeMessage> inbox = null)
+        {
+            inbox ??= new List<BridgeMessage>();
+            var before = inbox.Count;
+            Dispatcher.Query(requestId, inbox.Add);
+            Assert.That(inbox.Count, Is.EqualTo(before + 1), "A query is answered at once.");
+            return (QueryResultMessage)inbox[before];
+        }
+
+        public JournalEntry Entry(string requestId)
+        {
+            Assert.That(Store.Journal.TryGet(requestId, out var entry), Is.True, $"The journal does not know {requestId}.");
+            return entry;
+        }
+
+        /// <summary>The domain is unloaded and loaded again: SessionState and the files are what is left.</summary>
+        public void Reload()
+        {
+            Dispatcher.Stop(EditorState.Reloading);
+            Store.Reload();
+            Create();
+        }
+
+        /// <summary>The editor is closed and started again.</summary>
+        public void Restart(string editorSessionId = "session-2")
+        {
+            Dispatcher.Stop(EditorState.ShuttingDown);
+            Store.Restart(editorSessionId);
+            Create();
+        }
+
+        /// <summary>The editor process dies: nothing gets a chance to stop.</summary>
+        public void Crash(string editorSessionId = "session-2")
+        {
+            _abandoned.Add(Dispatcher);
+            Store.Restart(editorSessionId);
+            Create();
+        }
+
+        public void Dispose()
+        {
+            Dispatcher.Stop(EditorState.ShuttingDown);
+            foreach (var dispatcher in _abandoned)
+            {
+                // Only for its timers.
+                dispatcher.Stop(EditorState.ShuttingDown);
+            }
+
+            Store.Dispose();
+            EditorPrefs.DeleteKey(_prefsKey);
+        }
+
+        private void Create()
+        {
+            State = new EditorStateTracker(() => Interlocked.Increment(ref _wakes));
+            Dispatcher = new MainThreadDispatcher(Invoker, State, Store.Journal, Store.Completions, Store.Files, 0, TakeOverGraceMs);
+        }
+    }
+}

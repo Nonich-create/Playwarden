@@ -1,0 +1,35 @@
+#nullable enable
+
+using System;
+
+namespace UnityAiBridge.Sdk
+{
+    /// <summary>An expected failure that the agent can understand and act on.</summary>
+    public sealed class ToolException : Exception
+    {
+        /// <param name="code">One of <see cref="ToolErrorCodes"/>.</param>
+        /// <param name="message">What went wrong.</param>
+        /// <param name="hint">What the agent can do about it.</param>
+        public ToolException(string code, string message, string? hint = null)
+            : base(message)
+        {
+            Code = code;
+            Hint = hint;
+        }
+
+        public string Code { get; }
+
+        public string? Hint { get; }
+    }
+
+    /// <summary>The protocol error codes that tools may report.</summary>
+    public static class ToolErrorCodes
+    {
+        public const string InvalidArguments = "INVALID_ARGUMENTS";
+        public const string ObjectNotFound = "OBJECT_NOT_FOUND";
+        public const string AmbiguousObject = "AMBIGUOUS_OBJECT";
+        public const string AccessDenied = "ACCESS_DENIED";
+        public const string WrongEditorState = "WRONG_EDITOR_STATE";
+        public const string ToolFailed = "TOOL_FAILED";
+    }
+}

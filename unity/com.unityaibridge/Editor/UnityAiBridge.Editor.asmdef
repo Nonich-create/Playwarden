@@ -1,0 +1,21 @@
+{
+  "name": "UnityAiBridge.Editor",
+  "rootNamespace": "UnityAiBridge.Editor",
+  "references": [
+    "UnityAiBridge.Protocol",
+    "UnityAiBridge.Sdk"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "Newtonsoft.Json.dll"
+  ],
+  "autoReferenced": false,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

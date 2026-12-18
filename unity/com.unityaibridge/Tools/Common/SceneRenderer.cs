@@ -1,0 +1,206 @@
+#nullable enable
+
+using System;
+using System.Linq;
+using System.Reflection;
+using UnityEditor;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace UnityAiBridge.Tools
+{
+    /// <summary>Turns cameras and the Game View into PNG files. Main thread only.</summary>
+    internal static class SceneRenderer
+    {
+        private const int Samples = 4;
+        private const float FieldOfView = 50;
+
+        // Some space around the object.
+        private const float Margin = 1.1f;
+
+        /// <summary>Renders what the camera sees, without changing the camera.</summary>
+        public static byte[] Render(Camera camera, int width, int height)
+        {
+            var texture = RenderTexture.GetTemporary(width, height, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB, Samples);
+            var oldTarget = camera.targetTexture;
+            var oldAsync = ShaderUtil.allowAsyncCompilation;
+            try
+            {
+                // Otherwise objects whose shaders are not compiled yet are drawn in cyan.
+                ShaderUtil.allowAsyncCompilation = false;
+                camera.targetTexture = texture;
+                camera.Render();
+                return Encode(texture);
+            }
+            finally
+            {
+                camera.targetTexture = oldTarget;
+                ShaderUtil.allowAsyncCompilation = oldAsync;
+                RenderTexture.ReleaseTemporary(texture);
+            }
+        }
+
+        /// <summary>Calls the function with a camera that is in no scene and leaves no trace.</summary>
+        public static T WithCamera<T>(Func<Camera, T> use)
+        {
+            var go = new GameObject("AI Bridge Camera") { hideFlags = HideFlags.HideAndDontSave };
+            try
+            {
+                var camera = go.AddComponent<Camera>();
+                camera.enabled = false;
+                camera.fieldOfView = FieldOfView;
+                return use(camera);
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+        }
+
+        /// <summary>Puts the camera where the whole sphere around the bounds is in the picture.</summary>
+        /// <param name="yaw">Direction of the look around the vertical axis: 0 is along +Z, 90 along +X.</param>
+        /// <param name="pitch">How steeply the camera looks down.</param>
+        /// <param name="hideFront">Cut away what stands between the camera and the bounds.</param>
+        public static void Frame(Camera camera, Bounds bounds, float yaw, float pitch, float aspect, bool hideFront)
+        {
+            var radius = Mathf.Max(bounds.extents.magnitude, 0.01f) * Margin;
+            var vertical = camera.fieldOfView * Mathf.Deg2Rad / 2;
+            var narrow = Mathf.Min(vertical, Mathf.Atan(Mathf.Tan(vertical) * aspect));
+            var distance = radius / Mathf.Sin(narrow);
+            var rotation = Quaternion.Euler(pitch, yaw, 0);
+            camera.transform.SetPositionAndRotation(bounds.center - rotation * Vector3.forward * distance, rotation);
+            camera.nearClipPlane = hideFront ? distance - radius : Mathf.Min(0.3f, (distance - radius) / 2);
+            camera.farClipPlane = Mathf.Max(1000, distance + radius * 10);
+        }
+
+        /// <summary>The size of everything visible in the objects, or null when they show nothing.</summary>
+        public static Bounds? BoundsOf(params GameObject[] objects)
+        {
+            return BoundsOf(false, objects);
+        }
+
+        /// <param name="includeInactive">Also count what would be visible if the objects and their children were active.</param>
+        public static Bounds? BoundsOf(bool includeInactive, params GameObject[] objects)
+        {
+            var renderers = objects.SelectMany(o => o.GetComponentsInChildren<Renderer>(includeInactive))
+                .Where(r => r.enabled).Select(r => r.bounds);
+            var terrains = objects.SelectMany(o => o.GetComponentsInChildren<Terrain>(includeInactive))
+                .Where(t => t.enabled && t.terrainData != null)
+                .Select(t => new Bounds(t.terrainData.bounds.center + t.transform.position, t.terrainData.bounds.size));
+            Bounds? all = null;
+            foreach (var bounds in renderers.Concat(terrains))
+            {
+                if (all == null)
+                {
+                    all = bounds;
+                }
+                else
+                {
+                    var sum = all.Value;
+                    sum.Encapsulate(bounds);
+                    all = sum;
+                }
+            }
+
+            return all;
+        }
+
+        /// <summary>
+        /// The picture of the Game View, with the overlay UI. When its tab is behind another one, it is brought to the front:
+        /// Unity draws only visible tabs.
+        /// </summary>
+        /// <returns>Null when there is no Game View or this version of Unity does not give its picture.</returns>
+        public static byte[]? RenderGameView(int maxSize, out Vector2Int size)
+        {
+            const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            size = default;
+            var type = typeof(EditorWindow).Assembly.GetType("UnityEditor.GameView");
+            var field = type?.GetField("m_RenderTexture", any);
+            var repaint = typeof(EditorWindow).GetMethod("RepaintImmediately", any, null, Type.EmptyTypes, null);
+            var view = type == null ? null : Resources.FindObjectsOfTypeAll(type).OfType<EditorWindow>().FirstOrDefault();
+            if (view == null || field == null || repaint == null)
+            {
+                return null;
+            }
+
+            if (!view.hasFocus && !IsVisible(view))
+            {
+                view.ShowTab();
+            }
+
+            repaint.Invoke(view, null);
+            if (ShaderUtil.anythingCompiling)
+            {
+                // What has just been drawn is partly cyan. Cameras drawn by us wait for their shaders.
+                foreach (var camera in Camera.allCameras.Where(c => c.targetTexture == null))
+                {
+                    Render(camera, 64, 64);
+                }
+
+                repaint.Invoke(view, null);
+            }
+
+            var source = field.GetValue(view) as RenderTexture;
+            if (source == null || !source.IsCreated())
+            {
+                return null;
+            }
+
+            size = Fit(source.width, source.height, maxSize);
+            var texture = RenderTexture.GetTemporary(size.x, size.y, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            try
+            {
+                // Unity keeps this texture as the graphics API draws it: with some of them the first row is the top one.
+                var flip = SystemInfo.graphicsUVStartsAtTop;
+                Graphics.Blit(source, texture, new Vector2(1, flip ? -1 : 1), new Vector2(0, flip ? 1 : 0));
+                return Encode(texture);
+            }
+            finally
+            {
+                RenderTexture.ReleaseTemporary(texture);
+            }
+        }
+
+        /// <summary>The size with the same proportions whose longer side is not over the limit.</summary>
+        public static Vector2Int Fit(int width, int height, int maxSize)
+        {
+            var scale = Mathf.Min(1f, maxSize / (float)Mathf.Max(width, height));
+            return new Vector2Int(Mathf.Max(1, Mathf.RoundToInt(width * scale)), Mathf.Max(1, Mathf.RoundToInt(height * scale)));
+        }
+
+        /// <summary>The size with these proportions whose longer side is the given one.</summary>
+        public static Vector2Int Size(float aspect, int longSide)
+        {
+            // A collapsed window has strange proportions.
+            aspect = Mathf.Clamp(aspect, 0.25f, 4);
+            return aspect >= 1
+                ? new Vector2Int(longSide, Mathf.RoundToInt(longSide / aspect))
+                : new Vector2Int(Mathf.RoundToInt(longSide * aspect), longSide);
+        }
+
+        private static bool IsVisible(EditorWindow view)
+        {
+            // Only the tab in front belongs to the panel of its dock area.
+            return view.rootVisualElement?.panel != null;
+        }
+
+        private static byte[] Encode(RenderTexture source)
+        {
+            var oldActive = RenderTexture.active;
+            // Without alpha: what the cameras leave there would make parts of the picture transparent.
+            var picture = new Texture2D(source.width, source.height, TextureFormat.RGB24, false);
+            try
+            {
+                RenderTexture.active = source;
+                picture.ReadPixels(new Rect(0, 0, source.width, source.height), 0, 0);
+                picture.Apply();
+                return picture.EncodeToPNG();
+            }
+            finally
+            {
+                RenderTexture.active = oldActive;
+                Object.DestroyImmediate(picture);
+            }
+        }
+    }
+}

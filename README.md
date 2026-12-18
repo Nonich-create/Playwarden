@@ -1,0 +1,193 @@
+# Unity AI Bridge
+
+Мост между Claude и редактором Unity. Состоит из трёх частей:
+
+- MCP-сервер на .NET 10 (`src/UnityAiBridge.Server`). Claude Code запускает его как дочерний процесс.
+- Пакет Unity `com.unityaibridge` (`unity/com.unityaibridge`). Он работает в редакторе и выполняет команды.
+- SDK для своих инструментов. Он лежит в том же пакете.
+
+Через мост Claude читает сцену, создаёт и меняет объекты и компоненты, смотрит консоль, перекомпилирует скрипты,
+запускает игру, делает снимки и отменяет сделанное. Версия 0.1.0 (см. [CHANGELOG.md](CHANGELOG.md)).
+
+## Известные ограничения
+
+Прочитайте до первого подключения.
+
+- Мост меняет живой проект. Сделайте копию проекта или держите его под системой контроля версий до первого подключения.
+- Отмена (`undo_operation`) работает не всегда и не для всего:
+  - повтора нет, отмена задевает и более поздние операции;
+  - команды, выполненные до перезапуска редактора, не отменяются;
+  - команды, выполненные в Edit Mode, не отменяются в Play Mode: сначала `exit_play_mode`;
+  - если файл после команды изменил кто-то другой, инструмент отказывает. С `includeLater` он вернёт файл, а заменённую
+    версию сохранит и назовёт в поле `replacedFiles`;
+  - чтобы вернуть файлы, нужны включённые уровни доступа тех команд, которые их изменили;
+  - если команда сохранила сцену поверх файла другой сцены, отмена вернёт файл, но открытая сцена останется привязана
+    к нему: следующее сохранение снова его затрёт. Об этом предупредит поле `notes`;
+  - полный список отказов — в [docs/protocol.md](docs/protocol.md), раздел «Отмена»;
+  - после отмены сцена может остаться помеченной как несохранённая.
+- Если Claude Code запущен вне проекта Unity и открыт ровно один редактор, сервер берёт его без вопроса.
+  Команды попадут в этот проект. См. «Какой редактор выбирает сервер».
+- Уровни доступа защищают от ошибок агента, а не от злого умысла. Агент с доступом к shell может обойти их, например
+  отредактировать файлы проекта напрямую.
+- Проверено только на Windows и Unity 6000.3.10f1. macOS и Linux не проверялись.
+- Не проверено: проект с Render Pipeline или с UI, перекомпиляция в большом проекте, отмена при нескольких открытых
+  сценах, полностью заполненный диск, снимок Game View при холодном кэше шейдеров.
+- Если в консоли Unity включена Error Pause, игра останавливается на первой ошибке. Инструмента, который снимает паузу,
+  нет. Ответ `enter_play_mode` сообщает о паузе, продолжить игру должен человек.
+- Редактор без фокуса может не импортировать изменённые файлы сам. Перекомпиляцию запускайте через `recompile`.
+  На вызовы он отвечает быстро: в тестах 1–21 мс. Модальное окно останавливает главный поток: `get_editor_status` покажет это.
+- Если при старте Unity есть ошибки компиляции, он входит в Safe Mode и пакет не загружается. Тогда
+  `get_editor_status` отдаёт из `Editor.log` только строки `error CS`.
+- Нет инструментов для ассетов, префабов, UI, анимации, ландшафта, сборки и тестов проекта.
+  См. [ROADMAP.md](ROADMAP.md).
+- Опубликованный exe занимает 76 МБ, если собирать командой `--self-contained false` без `-p:`. Причина и способ
+  обойти — в разделе «Публикация сервера».
+
+## Требования
+
+- Unity 6000.3 или новее.
+- .NET SDK 10 (в `global.json` — 10.0.201, `rollForward: latestFeature`) для сборки сервера.
+- Claude Code.
+
+## Установка пакета в проект Unity
+
+Вариант 1. В Unity: Window > Package Manager > «+» > Add package from disk, выберите
+`unity/com.unityaibridge/package.json`.
+
+Вариант 2. В `Packages/manifest.json` проекта добавьте путь к пакету:
+
+```json
+"com.unityaibridge": "file:C:/Net/Unity AI Bridge/unity/com.unityaibridge"
+```
+
+Пакет сам подтянет `com.unity.nuget.newtonsoft-json` 3.2.1. После импорта и компиляции мост стартует сам, окно не нужно.
+Проверка: в Preferences появилась страница AI Bridge.
+
+Тесты пакета видны только в проектах, где пакет перечислен в `testables` файла `manifest.json`
+(как в `unity/TestProject`).
+
+### Уровни доступа
+
+Страница Preferences > AI Bridge включает и выключает уровни доступа, категории и отдельные инструменты.
+По умолчанию включены `ReadOnly`, `SceneWrite`, `AssetWrite`, `ScriptWrite`. Остальные пять выключены:
+`ProjectSettingsWrite`, `PackageManagement`, `BuildExecution`, `CodeExecution`, `Administrative`.
+Настройки лежат в `EditorPrefs` (ключ `UnityAiBridge.<instanceId>.access`), а не в файлах проекта, и не попадают в
+репозиторий. Отказ называет нужный переключатель, например `the access level 'ScriptWrite' is turned off`.
+
+### Batchmode
+
+В batchmode мост молчит. Чтобы запустить его, задайте переменную окружения `UNITY_AI_BRIDGE=1`.
+Процессы импорта ассетов мост пропускает всегда.
+
+## Публикация сервера
+
+```powershell
+dotnet publish src/UnityAiBridge.Server -c Release -p:PublishSingleFile=true -p:SelfContained=false -o dist
+```
+
+Результат: `dist/UnityAiBridge.Server.exe` (около 3,5 МБ, нужен установленный .NET 10) и `.pdb`.
+Каталог `dist` в `.gitignore`.
+
+Про размер. Команда с `--self-contained false` дала exe в 76 МБ. Та же сборка с `-p:SelfContained=false`
+дала 3,5 МБ. Вероятно, `--self-contained false` в этой версии SDK не отключает упаковку рантайма вместе с
+`PublishSingleFile`. Это вывод из сравнения двух сборок, причину в коде SDK мы не искали.
+
+Перед повторной публикацией закройте сессии Claude Code: запущенный exe занят.
+
+## Подключение к Claude Code
+
+Зарегистрируйте сервер. Выполните команду в папке проекта Unity, один раз для каждого проекта
+(она меняет ваши настройки Claude Code):
+
+```powershell
+claude mcp add unity -- "C:\Net\Unity AI Bridge\dist\UnityAiBridge.Server.exe"
+```
+
+Без `--scope` действует область `local`: сервер доступен только в этом проекте. С `--scope user` он запускался бы в сессиях
+Claude Code во всех папках. Тогда сессия вне проектов Unity могла бы без вопроса менять единственный открытый проект.
+
+### Какой редактор выбирает сервер
+
+1. Открыт проект, внутри которого запущен Claude Code, — сервер берёт его.
+2. Claude Code запущен внутри проекта Unity, но этот проект не открыт, — команды получают отказ, даже если открыт другой
+   редактор.
+3. Claude Code запущен вне проектов Unity и открыт один редактор — сервер берёт его без вопроса.
+4. Claude Code запущен вне проектов Unity и открыто несколько редакторов — нужен `select_unity_instance`.
+
+Выбранный редактор сервер сам не меняет. Перейти на другой можно только через `select_unity_instance`.
+Если Unity ещё закрыта, `get_editor_status` всё равно отвечает и говорит, почему команды не выполняются.
+Последний список инструментов сервер хранит в `%LOCALAPPDATA%/UnityAiBridge/manifests`, поэтому клиент видит
+полный список и без запущенной Unity.
+
+Клиенты на протоколе MCP 2026-07-28 получают изменения списка инструментов только после `subscriptions/listen`.
+Новый инструмент проекта появляется после `recompile`; клиенту без подписки может понадобиться новая сессия.
+
+## Что видит агент
+
+Первый текстовый блок ответа — данные JSON, затем картинки. После изменяющих инструментов и вызовов в Play Mode есть
+последний блок `{"tool","requestId","playMode","persistent","note"}` (у ReadOnly инструментов без `persistent` и `note`).
+`requestId` нужен для `undo_operation` и `get_operation`. Текст длиннее 40 000 символов обрезается. Сервер советует листать только у параметра с именем
+`cursor`. Списки принимают `limit` (по умолчанию 50, максимум 500) и `cursor` и отвечают `nextCursor` и `total`.
+Сервер даёт редактору на команду 120 секунд. Не успела начаться — `TIMEOUT`, ничего не изменено. Началась и не закончилась —
+`OUTCOME_UNKNOWN`, итог берут через `get_operation`.
+
+## Инструменты
+
+Сервер: `get_editor_status` (отвечает и без открытой Unity), `select_unity_instance`, `get_operation`, `cancel_operation`.
+
+Сцена и объекты: `get_project_info`, `get_scene_hierarchy`, `get_game_object`, `find_game_objects`,
+`create_game_object`, `delete_game_object`, `set_transform`, `save_scene`.
+
+Компоненты: `get_components`, `add_component`, `remove_component`, `get_component_properties`,
+`set_component_property`.
+
+Редактор: `get_console_logs`, `clear_console`, `get_compilation_status`, `recompile`, `enter_play_mode`,
+`exit_play_mode`, `get_scene_screenshot`, `undo_operation`.
+
+`save_scene` требует уровень `AssetWrite`, `recompile` — `ScriptWrite`, оба работают только в Edit Mode. `save_scene` с новым
+`path` работает как «Сохранить как»: прежний файл сцены остаётся, файл по новому пути заменяется.
+
+Пример из пакета (Samples~/CustomTool): `generate_forest`. Схемы и описания параметров агент берёт из списка
+инструментов MCP. Объект указывается параметром `target`: `id`, путь `/Root/Child` (с индексом `/Root/Child[1]`),
+путь ассета `Assets/...` или `GlobalObjectId_V1-...`. `id` действует до перезагрузки сцены. Если в ответе нет пути, берите `id`.
+Правила путей: [docs/protocol.md](docs/protocol.md), раздел «Ссылки на объекты».
+
+Свои инструменты: [docs/custom-tools.md](docs/custom-tools.md).
+
+## Файлы и журналы
+
+- `%LOCALAPPDATA%/UnityAiBridge/instances` — файл на каждый запущенный редактор (порт, токен). Сервер читает их.
+  Файл с токеном даёт доступ к редактору: не публикуйте его.
+- `%LOCALAPPDATA%/UnityAiBridge/logs` — журналы сервера, хранятся около 20 последних. Сервер пишет и в stderr, stdout занят протоколом.
+- `%LOCALAPPDATA%/UnityAiBridge/manifests` — последний список инструментов по проектам.
+- `<проект>/Library/UnityAiBridge/journal.jsonl` — журнал команд (ротация при 5 МБ, хранится один прошлый файл).
+- `<проект>/Library/UnityAiBridge/backups/<requestId>` — копии файлов для отмены. Здесь же файлы `*.replaced`:
+  чужие версии, которые заменила отмена. Всё это удаляется, когда журнал забывает команду.
+
+Сбои моста в консоли Unity начинаются с `[AI Bridge]`.
+
+## Сборка и тесты
+
+```powershell
+dotnet build UnityAiBridge.sln
+dotnet test UnityAiBridge.sln
+dotnet format UnityAiBridge.sln --verify-no-changes
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/test-unity.ps1 -Platform EditMode
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/test-unity.ps1 -Platform EditMode -Filter ИмяТеста -Windowed
+dotnet test tests/UnityAiBridge.E2E
+```
+
+- `test-unity.ps1` берёт Unity из `UNITY_EDITOR_PATH` или из Unity Hub по версии проекта. Коды возврата: 0 — упавших
+  нет, 1 — есть упавшие или без результата (inconclusive), 2 — тесты не запустились (в том числе ни одного теста).
+  Пропущенные тесты скрипт выводит с причинами, код они не меняют. Логи и XML — в `artifacts/`.
+- `-Windowed` запускает редактор с окном. Для полного прогона он не нужен: два теста снимков пропускаются, если открыто
+  окно Scene или Game.
+- `tests/UnityAiBridge.E2E` не входит в решение. Нужен закрытый `unity/TestProject`. Это 30 тестов, они идут
+  около 5 минут. Прогон падает и тогда, когда Unity не закрылась сама. Тесты открывают окно Unity и могут ненадолго
+  увести фокус на рабочий стол. Не щёлкайте по окну Unity, пока они идут: иначе упадёт проверка ответа без фокуса. Картинки — `artifacts/e2e-*.png`.
+- PlayMode-тестов нет: игру проверяют сквозные тесты, в том числе без перезагрузки домена.
+- Нужна лицензия Unity: войдите в Unity Hub.
+
+Документация: [docs/architecture.md](docs/architecture.md), [docs/protocol.md](docs/protocol.md),
+[docs/custom-tools.md](docs/custom-tools.md), [docs/adr/0001-transport-and-topology.md](docs/adr/0001-transport-and-topology.md).
+Для разработчиков и агентов: [CLAUDE.md](CLAUDE.md).

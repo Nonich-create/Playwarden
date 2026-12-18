@@ -1,0 +1,18 @@
+# .NET
+bin/
+obj/
+dist/
+artifacts/
+.vs/
+.idea/
+*.user
+
+# Unity
+/unity/TestProject/Library/
+/unity/TestProject/Temp/
+/unity/TestProject/Logs/
+/unity/TestProject/UserSettings/
+/unity/TestProject/Builds/
+/unity/TestProject/*.csproj
+/unity/TestProject/*.sln
+/unity/TestProject/*.slnx
