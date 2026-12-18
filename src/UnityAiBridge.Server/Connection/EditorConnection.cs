@@ -628,7 +628,7 @@ internal sealed class EditorConnection : IAsyncDisposable
         var selection = GetSelection();
         while (true)
         {
-            var link = await WaitForLinkAsync(deadline, selection, cancellationToken);
+            var link = await WaitForLinkAsync(deadline, selection, cancellationToken, isQuestion: true);
             try
             {
                 return await ask(link);
@@ -661,7 +661,9 @@ internal sealed class EditorConnection : IAsyncDisposable
         link.Dispose();
     }
 
-    private async Task<EditorLink> WaitForLinkAsync(DateTime deadline, int selection, CancellationToken cancellationToken)
+    /// <param name="isQuestion">A question about a command that was sent before: nothing may be said about the fate of that command.</param>
+    private async Task<EditorLink> WaitForLinkAsync(
+        DateTime deadline, int selection, CancellationToken cancellationToken, bool isQuestion = false)
     {
         while (true)
         {
@@ -670,10 +672,15 @@ internal sealed class EditorConnection : IAsyncDisposable
             {
                 if (_selection != selection)
                 {
-                    throw new BridgeException(
-                        ErrorCodes.EditorNotConnected,
-                        "Another editor was selected while the command waited. It was not executed.",
-                        "Repeat the command if it is meant for the selected editor.");
+                    throw isQuestion
+                        ? new BridgeException(
+                            ErrorCodes.EditorNotConnected,
+                            "Another editor was selected before the question about the command was answered. What has become of the command is not known.",
+                            "Select the first editor again and ask with get_operation. Do not repeat the command before that.")
+                        : new BridgeException(
+                            ErrorCodes.EditorNotConnected,
+                            "Another editor was selected while the command waited. It was not executed.",
+                            "Repeat the command if it is meant for the selected editor.");
                 }
 
                 if (_link != null && _state is not (EditorState.Reloading or EditorState.ShuttingDown))
@@ -698,7 +705,9 @@ internal sealed class EditorConnection : IAsyncDisposable
             {
                 throw new BridgeException(
                     ErrorCodes.EditorNotConnected,
-                    "The editor has not become available in time. The command was not executed, nothing was changed.",
+                    isQuestion
+                        ? "The editor has not become available in time to answer the question about the command. What has become of the command is not known."
+                        : "The editor has not become available in time. The command was not executed, nothing was changed.",
                     "It may be reloading scripts, or a modal window may be open in it. Check get_editor_status.");
             }
         }

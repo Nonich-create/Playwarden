@@ -795,6 +795,44 @@ public sealed class EditorConnectionTests : IAsyncLifetime
         Assert.Equal(cancel ? ["r1", "r1"] : [], _editor.Received<CancelMessage>().Select(c => c.RequestId));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Question_interrupted_by_a_selection_does_not_say_that_the_command_was_not_executed(bool cancel)
+    {
+        _editor.OnQuery = _ => null;
+        var connection = Connect();
+        var question = cancel ? connection.CancelAsync("r1", default) : connection.QueryAsync("r1", default);
+        await _editor.WaitForAsync<QueryMessage>();
+        await using var other = new FakeEditor(_directory.Sub("instances"), "b", "C:/B").Open();
+
+        connection.Select("b");
+        var error = await Assert.ThrowsAsync<BridgeException>(() => question.WaitAsync(Limit));
+        await connection.WaitUntilConnectedAsync(Limit, default);
+        await connection.RefreshAsync(Limit, default);
+
+        Assert.Equal(ErrorCodes.EditorNotConnected, error.Error.Code);
+        Assert.Contains("is not known", error.Error.Message);
+        Assert.DoesNotContain("not executed", error.Error.Message);
+        Assert.Contains("get_operation", error.Error.Hint);
+        Assert.Empty(other.Received<QueryMessage>());
+    }
+
+    [Fact]
+    public async Task Question_to_an_editor_that_does_not_come_back_does_not_say_that_the_command_was_not_executed()
+    {
+        var connection = Connect(new ConnectionOptions { ScanInterval = Short, ReconnectTimeout = TimeSpan.FromMilliseconds(200) });
+        await _editor.WaitForAsync<ListToolsMessage>();
+        _editor.BeginReload();
+        await WaitForAsync(() => connection.Status.State == EditorState.Reloading);
+
+        var error = await Assert.ThrowsAsync<BridgeException>(() => connection.QueryAsync("r1", default).WaitAsync(Limit));
+
+        Assert.Equal(ErrorCodes.EditorNotConnected, error.Error.Code);
+        Assert.Contains("is not known", error.Error.Message);
+        Assert.DoesNotContain("not executed", error.Error.Message);
+    }
+
     [Fact]
     public async Task Question_that_is_never_answered_ends_with_a_timeout()
     {
