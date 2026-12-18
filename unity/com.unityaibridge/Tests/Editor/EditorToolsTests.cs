@@ -583,6 +583,42 @@ namespace UnityAiBridge.Editor.Tests
             }
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void Scene_window_that_was_not_drawn_since_its_view_changed_gives_the_right_picture(bool orthographic)
+        {
+            if (SceneView.lastActiveSceneView != null)
+            {
+                Assert.Ignore("There is a Scene window. Run the test without one: tools/test-unity.ps1 -Platform EditMode, without -Windowed.");
+            }
+
+            RequireGraphics();
+            var window = ScriptableObject.CreateInstance<SceneView>();
+            try
+            {
+                // Such a window is behind another tab: its camera still has the old values.
+                window.LookAt(new Vector3(1, 2, 3), Quaternion.identity, 6, orthographic, true);
+                window.camera.orthographic = !orthographic;
+                Assert.That(SceneView.lastActiveSceneView, Is.SameAs(window));
+
+                Paint("Wall", PrimitiveType.Cube, new Vector3(1, 2, 3), new Vector3(6, 6, 1), Color.red);
+
+                var result = ScreenshotTools.GetSceneScreenshot(_context, maxSize: 200);
+
+                var info = (ScreenshotInfo)result.Data;
+                Assert.That(info.Note, Is.Null);
+                Assert.That(info.CameraPosition.Value.z, Is.InRange(3f - 6 * 10, 3f - 6));
+                AssertRedInTheMiddle(result);
+                // The window shows twelve units, in both directions at least, and the wall has six.
+                var rows = 0.5f * Mathf.Min(1, info.Width / (float)info.Height);
+                Assert.That(RedRows(result), Is.EqualTo(rows).Within(0.05f));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(window);
+            }
+        }
+
         [Test]
         public void Scene_picture_without_a_window_shows_the_whole_scene()
         {
@@ -685,6 +721,16 @@ namespace UnityAiBridge.Editor.Tests
             var middle = picture.GetPixel(picture.width / 2, picture.height / 2);
             UnityEngine.Object.DestroyImmediate(picture);
             Assert.That(middle.r, Is.GreaterThan(middle.g + 0.3f), middle.ToString());
+        }
+
+        // The part of the middle column that is red.
+        private static float RedRows(ToolResult result)
+        {
+            var picture = Load(result);
+            var red = Enumerable.Range(0, picture.height).Select(y => picture.GetPixel(picture.width / 2, y)).Count(c => c.r > c.g + 0.3f);
+            var part = red / (float)picture.height;
+            UnityEngine.Object.DestroyImmediate(picture);
+            return part;
         }
 
         private static Texture2D Load(ToolResult result)

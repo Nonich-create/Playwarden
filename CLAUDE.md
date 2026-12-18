@@ -89,6 +89,8 @@ E2E требует закрытого `unity/TestProject`, открывает о
 - Изменения экземпляра префаба после `Undo.RecordObject` записываются как overrides, когда диспетчер сбрасывает Undo в конце
   команды. Отдельный вызов `RecordPrefabInstancePropertyModifications` не нужен (`PrefabInstanceTests`).
 - `SerializedProperty.isFixedBuffer` верно и для элементов буфера: проверять через `PropertyTypes.IsFixedBuffer`.
+- `SceneView.camera` и `cameraDistance` обновляются, только когда окно рисуется: для скрытой вкладки брать `pivot`, `rotation`,
+  `size` и `orthographic`. Интерфейс перед снимком перестраивать через `Canvas.ForceUpdateCanvases()`.
 - После `SaveScene` поверх чужого файла Unity не возвращает сцене прежний путь.
 - Процессы Unity останавливать только те, что запущены этой работой, по их id.
 

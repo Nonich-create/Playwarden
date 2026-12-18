@@ -134,10 +134,8 @@ namespace UnityAiBridge.Tools
                     // As a game camera: otherwise the aids of the window, such as its own light, would be mixed in.
                     camera.cameraType = CameraType.Game;
                     camera.targetTexture = null;
-                    // Not from its camera: that one follows only when the window is drawn, and its tab may be hidden.
-                    camera.transform.SetPositionAndRotation(
-                        window.pivot - window.rotation * Vector3.forward * window.cameraDistance, window.rotation);
                     var size = SceneRenderer.Size(window.position.width / Mathf.Max(1, window.position.height), maxSize);
+                    SceneRenderer.LookAs(camera, window, size.x / (float)size.y);
                     return Take(ScreenshotView.Scene, camera, size, null, null);
                 });
             }

@@ -28,6 +28,7 @@ namespace UnityAiBridge.Tools
             {
                 // Otherwise objects whose shaders are not compiled yet are drawn in cyan.
                 ShaderUtil.allowAsyncCompilation = false;
+                Canvas.ForceUpdateCanvases();
                 camera.targetTexture = texture;
                 camera.Render();
                 return Encode(texture);
@@ -71,6 +72,35 @@ namespace UnityAiBridge.Tools
             camera.transform.SetPositionAndRotation(bounds.center - rotation * Vector3.forward * distance, rotation);
             camera.nearClipPlane = hideFront ? distance - radius : Mathf.Min(0.3f, (distance - radius) / 2);
             camera.farClipPlane = Mathf.Max(1000, distance + radius * 10);
+        }
+
+        /// <summary>Makes the camera see what the Scene window shows.</summary>
+        public static void LookAs(Camera camera, SceneView window, float aspect)
+        {
+            // Nothing from the camera of the window, also not through window.cameraDistance: it follows only when the window
+            // is drawn, and its tab may be hidden. A window switched to 2D meanwhile would give a distance near infinity.
+            var size = Mathf.Max(window.size, 0.0001f);
+            var far = Mathf.Clamp(size * 2000, 1000, 1e9f);
+            float distance;
+            camera.orthographic = window.orthographic;
+            if (window.orthographic)
+            {
+                distance = size * 2;
+                camera.orthographicSize = aspect < 1 ? size / aspect : size;
+                // In 2D everything is shown, also what is behind the camera.
+                camera.nearClipPlane = -far;
+            }
+            else
+            {
+                // Like Unity: the angle is the vertical one, and a narrow window gets a wider angle.
+                var half = window.cameraSettings.fieldOfView * Mathf.Deg2Rad / 2;
+                distance = size / Mathf.Sin(half);
+                camera.fieldOfView = Mathf.Atan(Mathf.Tan(half) / Mathf.Min(1, aspect)) * 2 * Mathf.Rad2Deg;
+                camera.nearClipPlane = Mathf.Max(far * 0.000005f, 0.01f);
+            }
+
+            camera.farClipPlane = far;
+            camera.transform.SetPositionAndRotation(window.pivot - window.rotation * Vector3.forward * distance, window.rotation);
         }
 
         /// <summary>The size of everything visible in the objects, or null when they show nothing.</summary>
@@ -128,6 +158,8 @@ namespace UnityAiBridge.Tools
                 view.ShowTab();
             }
 
+            // UI elements rebuild themselves in the player loop, which has not run since the last command.
+            Canvas.ForceUpdateCanvases();
             repaint.Invoke(view, null);
             if (ShaderUtil.anythingCompiling)
             {
@@ -148,6 +180,7 @@ namespace UnityAiBridge.Tools
 
             size = Fit(source.width, source.height, maxSize);
             var texture = RenderTexture.GetTemporary(size.x, size.y, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            var oldActive = RenderTexture.active;
             try
             {
                 // Unity keeps this texture as the graphics API draws it: with some of them the first row is the top one.
@@ -157,6 +190,8 @@ namespace UnityAiBridge.Tools
             }
             finally
             {
+                // Blit leaves its target active, and Unity warns about the release of such a texture.
+                RenderTexture.active = oldActive;
                 RenderTexture.ReleaseTemporary(texture);
             }
         }
