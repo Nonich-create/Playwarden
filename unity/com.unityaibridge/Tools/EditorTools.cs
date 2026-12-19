@@ -185,13 +185,20 @@ namespace UnityAiBridge.Tools
 
         internal static ToolException RefusePlay(CompilationRecord? last)
         {
+            return RefuseErrors("The game cannot be started", last);
+        }
+
+        /// <param name="what">What cannot be done, such as "The game cannot be started".</param>
+        /// <param name="last">The compilation with the errors; null when they are not known.</param>
+        internal static ToolException RefuseErrors(string what, CompilationRecord? last)
+        {
             var errors = last == null ? new List<CompilerIssue>() : last.Issues.Where(i => i.IsError).ToList();
             var list = string.Join("\n", errors.Take(MaxErrorsInMessage)
                 .Select(e => e.File != null ? $"{e.File}({e.Line},{e.Column}): {e.Message}" : e.Message));
             var count = last?.ErrorCount ?? 0;
             return new ToolException(
                 ToolErrorCodes.WrongEditorState,
-                "The game cannot be started: the scripts do not compile."
+                what + ": the scripts do not compile."
                 + (count > 0 ? $" {count} errors:\n{list}" : "")
                 + (count > MaxErrorsInMessage ? $"\n... and {count - MaxErrorsInMessage} more, see get_compilation_status." : ""),
                 count > 0 ? "Fix the errors and call recompile." : "Call recompile to get the errors.");

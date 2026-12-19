@@ -706,7 +706,7 @@ namespace UnityAiBridge.Editor.UI
                 : entry.DryRun == true ? "It was only tried, there is nothing to undo."
                 : entry.Undone ? "It is undone already."
                 : entry.RolledBack ? "It failed, and what it had changed was reverted at once."
-                : entry.EditorSessionId != host.Journal.EditorSessionId ? "It is from before the last start of the editor: Undo does not reach it."
+                : entry.EditorSessionId != host.Journal.EditorSessionId && !CommandJournal.OutlivesTheEditor(entry) ? "It is from before the last start of the editor: Undo does not reach it."
                 : host.Journal.IsBehindRestore(entry) ? "A checkpoint was restored after it: the files were replaced as a whole."
                 : !host.Journal.CanUndo(entry) ? "A command after it was forgotten, so Undo would pass over its changes."
                 : null;
@@ -723,6 +723,13 @@ namespace UnityAiBridge.Editor.UI
                 if (report.Problems != null)
                 {
                     text += " Not everything could be reverted: " + string.Join(" ", report.Problems.Take(3).Select(p => Cut(p, 160)));
+                }
+
+                if (report.ReplacedFiles != null)
+                {
+                    // It may be the work of the user, who has no other answer than this line.
+                    text += " What was in these files is kept: " + string.Join(", ", report.ReplacedFiles.Take(3).Select(f => $"{Cut(f.Path, 160)} in {f.KeptIn}"))
+                            + (report.ReplacedFiles.Count > 3 ? $" and {report.ReplacedFiles.Count - 3} more." : ".");
                 }
 
                 Note(text, report.Problems != null);

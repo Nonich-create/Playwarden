@@ -15,7 +15,8 @@ namespace UnityAiBridge.Editor.BuiltinTools
             + "Unity undoes only in the reverse order: when something was changed after the command, the answer lists it, "
             + "and includeLater reverts all of that too, also the work of the user. "
             + "Files that somebody else has changed since, and assets changed in the editor and not saved, are copied first, see replacedFiles. There is no redo: repeat the commands instead. "
-            + "The scene may still count as not saved afterwards. Commands from before the last start of the editor cannot be undone.",
+            + "The scene may still count as not saved afterwards. Commands from before the last start of the editor cannot be undone, "
+            + "only a change_packages that was cut off or has failed: it brings back Packages/manifest.json and Packages/packages-lock.json.",
             Category = "Editor", Destructive = true, UsesUndo = false, AllowInBatch = false)]
         public static ToolResult UndoOperation(
             [ToolParam("The requestId of the command to undo.")] string requestId,

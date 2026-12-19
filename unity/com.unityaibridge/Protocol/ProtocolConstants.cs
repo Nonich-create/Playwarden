@@ -70,6 +70,18 @@ namespace UnityAiBridge.Protocol
 
         /// <summary>A terrain tool was asked for more plants than one call may try.</summary>
         public const string TerrainLimitExceeded = "TERRAIN_LIMIT_EXCEEDED";
+
+        // Project operations.
+        public const string TestsAlreadyRunning = "TESTS_ALREADY_RUNNING";
+        public const string PackageResolveFailed = "PACKAGE_RESOLVE_FAILED";
+
+        // Builds.
+        public const string BuildTargetNotInstalled = "BUILD_TARGET_NOT_INSTALLED";
+        public const string BuildTargetNotActive = "BUILD_TARGET_NOT_ACTIVE";
+
+        // Starting the editor. Only the server gives them.
+        public const string UnityVersionNotInstalled = "UNITY_VERSION_NOT_INSTALLED";
+        public const string BridgeNotInstalled = "BRIDGE_NOT_INSTALLED";
     }
 
     public enum EditorState

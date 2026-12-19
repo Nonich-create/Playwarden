@@ -188,6 +188,15 @@ namespace UnityAiBridge.Editor.Journal
                    || status == CommandStatus.Cancelled || status == CommandStatus.Interrupted;
         }
 
+        /// <summary>
+        /// A change of packages that was cut off or has failed. It has changed only files, and their copies outlive the editor, so it can be undone
+        /// after a restart too: the end of the editor is the very thing that leaves the packages half changed.
+        /// </summary>
+        public static bool OutlivesTheEditor(JournalEntry entry)
+        {
+            return entry.Access == AccessLevel.PackageManagement && entry.UndoGroup == null && entry.IsFinished && entry.Status != CommandStatus.Succeeded;
+        }
+
         public bool Contains(string requestId)
         {
             lock (_gate)
@@ -266,6 +275,22 @@ namespace UnityAiBridge.Editor.Journal
             }
         }
 
+        // An address may have a password in it, such as a git URL of a private package. The journal stays on the disk and is shown in the history.
+        private static JToken HideSecrets(JToken value)
+        {
+            switch (value)
+            {
+                case JObject obj:
+                    return new JObject(obj.Properties().Select(p => new JProperty(p.Name, HideSecrets(p.Value))));
+                case JArray array:
+                    return new JArray(array.Select(HideSecrets));
+                case JValue { Value: string text }:
+                    return Secrets.Hide(text);
+                default:
+                    return value.DeepClone();
+            }
+        }
+
         /// <summary>
         /// What the agent sent with the command; a large one is a note that it was not kept. Null when there was nothing, or the record is
         /// forgotten or cannot be read.
@@ -327,7 +352,7 @@ namespace UnityAiBridge.Editor.Journal
                 }
 
                 entry.Sequence = _nextSequence;
-                var record = new Record(entry) { Args = args != null && args.Count > 0 ? args : null };
+                var record = new Record(entry) { Args = args != null && args.Count > 0 ? (JObject)HideSecrets(args) : null };
                 var bytes = Serialize(record);
                 if (bytes.Length > (access == AccessLevel.CodeExecution ? MaxCodeStartBytes : MaxStartBytes))
                 {
@@ -406,7 +431,7 @@ namespace UnityAiBridge.Editor.Journal
         /// <param name="status">A finished one.</param>
         public void Finish(string requestId, CommandStatus status, ResultMessage result, bool rolledBack)
         {
-            var stored = WithoutImages(result);
+            var stored = WithoutSecrets(WithoutImages(result));
             Change(
                 requestId,
                 entry =>
@@ -662,7 +687,7 @@ namespace UnityAiBridge.Editor.Journal
         private bool IsUndoable(JournalEntry entry)
         {
             return entry.IsFinished && entry.Access != AccessLevel.ReadOnly && !entry.Undone && !entry.RolledBack
-                   && entry.EditorSessionId == _editorSessionId && !(entry.Sequence < _restoredFrom);
+                   && (entry.EditorSessionId == _editorSessionId || OutlivesTheEditor(entry)) && !(entry.Sequence < _restoredFrom);
         }
 
         // Needs the lock. New records, the oldest first, of those commands that undo_operation can still revert.
@@ -914,6 +939,34 @@ namespace UnityAiBridge.Editor.Journal
             // What is left tells that there was an image and of which type.
             copy.Images = result.Images.Select(i => new ImageData { MimeType = i.MimeType, Base64 = "" }).ToList();
             return copy;
+        }
+
+        // A tool hides them itself. This is for the one that has forgotten it: the answer to the sender is gone, the journal stays on the disk.
+        private static ResultMessage WithoutSecrets(ResultMessage result)
+        {
+            var dirty = result.Data != null && HasSecrets(result.Data);
+            if (!dirty && !HasSecrets(result.Error?.Message) && !HasSecrets(result.Error?.Hint))
+            {
+                return result;
+            }
+
+            var copy = Copy(result);
+            copy.Data = dirty ? HideSecrets(result.Data!) : result.Data;
+            copy.Error = result.Error == null ? null : new ErrorInfo
+            {
+                Code = result.Error.Code, Message = Secrets.Hide(result.Error.Message), Hint = result.Error.Hint == null ? null : Secrets.Hide(result.Error.Hint)
+            };
+            return copy;
+        }
+
+        private static bool HasSecrets(JToken value)
+        {
+            return value is JContainer container ? container.Descendants().OfType<JValue>().Any(v => HasSecrets(v.Value as string)) : HasSecrets((value as JValue)?.Value as string);
+        }
+
+        private static bool HasSecrets(string? text)
+        {
+            return text != null && Secrets.Hide(text) != text;
         }
 
         private static ResultMessage WithoutData(ResultMessage result, int bytes)

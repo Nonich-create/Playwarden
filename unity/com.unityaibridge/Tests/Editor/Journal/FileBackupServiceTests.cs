@@ -47,6 +47,23 @@ namespace UnityAiBridge.Editor.Tests.Journal
         }
 
         [Test]
+        public void List_of_copies_is_written_although_another_program_has_it_open_for_a_moment()
+        {
+            Write("Assets/a.txt", "old");
+            var files = Files.For("r1");
+            files.Backup("Assets/a.txt");
+            var list = Directory.GetFiles(Path.Combine(_store.BackupsDirectory, "r1"), "*.json").Single();
+            var hold = new FileStream(list, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using (new System.Threading.Timer(_ => hold.Dispose(), null, 150, System.Threading.Timeout.Infinite))
+            {
+                // As save_scene does it: an antivirus that reads the list made it fail once.
+                files.KeepOnUndo("Assets/a.txt");
+            }
+
+            Assert.That(Files.Restore("r1"), Is.EqualTo(new[] { "Assets/a.txt" }));
+        }
+
+        [Test]
         public void Deleted_file_comes_back()
         {
             Write("Assets/Sub/a.txt", "old");

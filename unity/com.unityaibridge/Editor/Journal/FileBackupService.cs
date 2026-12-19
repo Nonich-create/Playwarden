@@ -402,6 +402,10 @@ namespace UnityAiBridge.Editor.Journal
                     }
                 }
 
+                // Also when some files failed: the ones that are back must not be overwritten from the old memory of the editor.
+                SettingsMemory.Reload(_projectRoot, restored);
+                PackagesMemory.Resolve(_projectRoot, restored);
+
                 if (failures.Count > 0)
                 {
                     throw new IOException(
@@ -1005,14 +1009,7 @@ namespace UnityAiBridge.Editor.Journal
             var path = Path.Combine(DirectoryOf(requestId), ManifestName);
             var temporary = path + ".tmp";
             File.WriteAllText(temporary, JournalJson.ToText(changes), new UTF8Encoding(false));
-            if (File.Exists(path))
-            {
-                File.Replace(temporary, path, null);
-            }
-            else
-            {
-                File.Move(temporary, path);
-            }
+            FileSwap.Put(temporary, path);
         }
 
         // Needs the lock. After a restore: everything but the later changes that it has replaced.

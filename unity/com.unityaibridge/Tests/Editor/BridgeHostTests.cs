@@ -226,6 +226,24 @@ namespace UnityAiBridge.Editor.Tests
         }
 
         [Test]
+        public void Emergency_stop_tells_the_tools_that_have_put_something_off()
+        {
+            var told = 0;
+            void Count() => told++;
+            AgentSignals.Stopped += Count;
+            try
+            {
+                _host.EmergencyStop("test");
+            }
+            finally
+            {
+                AgentSignals.Stopped -= Count;
+            }
+
+            Assert.That(told, Is.EqualTo(1));
+        }
+
+        [Test]
         public async Task Start_lifts_the_stop_and_calls_run_again()
         {
             var info = ReadFile();

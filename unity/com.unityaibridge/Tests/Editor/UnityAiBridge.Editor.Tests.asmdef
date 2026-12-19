@@ -9,6 +9,7 @@
     "UnityAiBridge.Editor",
     "UnityAiBridge.Tools",
     "UnityAiBridge.Tools.InputSystem",
+    "UnityAiBridge.Tools.TestRunner",
     "UnityAiBridge.TestComponents",
     "UnityEngine.UI",
     "Unity.TextMeshPro",

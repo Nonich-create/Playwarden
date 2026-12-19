@@ -5,6 +5,7 @@ using ModelContextProtocol.Server;
 using UnityAiBridge.Protocol;
 using UnityAiBridge.Server.CodeExecution;
 using UnityAiBridge.Server.Connection;
+using UnityAiBridge.Server.Editor;
 using UnityAiBridge.Server.Mcp;
 
 namespace UnityAiBridge.Server;
@@ -27,6 +28,15 @@ internal sealed record BridgeServerSettings
     public Func<int, bool> IsEditorRunning { get; init; } = InstanceLocator.IsUnityProcess;
 
     public Func<IReadOnlyCollection<int>, bool> IsEditorWithoutBridgeRunning { get; init; } = EditorLog.IsEditorWithoutBridgeRunning;
+
+    /// <summary>The logs of the editors that the server starts.</summary>
+    public string EditorLogDirectory { get; init; } = Path.Combine(DataDirectory, "editors");
+
+    public UnityInstalls Installs { get; init; } = new(UnityInstalls.DefaultRoots());
+
+    public IProcessStarter ProcessStarter { get; init; } = new SystemProcessStarter();
+
+    public LauncherOptions Launcher { get; init; } = new();
 
     public TimeSpan SelectTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
@@ -75,8 +85,11 @@ internal sealed class BridgeServer
         var locator = new InstanceLocator(
             _settings.InstanceDirectory, _settings.WorkingDirectory, _settings.IsEditorRunning, _log.CreateLogger<InstanceLocator>());
         await using var connection = new EditorConnection(locator, _settings.Connection, _log.CreateLogger<EditorConnection>());
+        var launcher = new EditorLauncher(
+            _settings.Installs, _settings.ProcessStarter, locator, connection, _settings.IsEditorRunning, _settings.EditorLogDirectory,
+            _settings.Launcher, _log.CreateLogger<EditorLauncher>());
         var serverTools = new ServerTools(
-            connection, locator, _settings.EditorLogPath, _settings.IsEditorWithoutBridgeRunning, _settings.SelectTimeout,
+            connection, locator, launcher, _settings.EditorLogPath, _settings.IsEditorWithoutBridgeRunning, _settings.SelectTimeout,
             _log.CreateLogger<ServerTools>());
         foreach (var tool in serverTools.Create())
         {

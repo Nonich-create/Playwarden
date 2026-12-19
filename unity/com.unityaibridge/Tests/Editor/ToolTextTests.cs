@@ -12,7 +12,7 @@ namespace UnityAiBridge.Editor.Tests
     /// <summary>An agent calls what a description, an error or a hint names, so the name must be the one of a tool.</summary>
     public class ToolTextTests
     {
-        private static readonly string[] ToolsOfTheServer = { "get_editor_status", "select_unity_instance", "get_operation", "cancel_operation", "execute_csharp" };
+        private static readonly string[] ToolsOfTheServer = { "get_editor_status", "select_unity_instance", "get_operation", "cancel_operation", "execute_csharp", "open_unity_project", "restart_unity_editor" };
 
         // Examples in comments.
         private static readonly string[] OtherWords = { "tree_count", "generate_forest" };
@@ -20,7 +20,7 @@ namespace UnityAiBridge.Editor.Tests
         [Test]
         public void Every_tool_that_a_text_of_the_package_names_exists()
         {
-            var assemblies = new[] { "UnityAiBridge.Tools", "UnityAiBridge.Tools.UGui", "UnityAiBridge.Editor" };
+            var assemblies = new[] { "UnityAiBridge.Tools", "UnityAiBridge.Tools.UGui", "UnityAiBridge.Tools.TestRunner", "UnityAiBridge.Editor" };
             var known = new HashSet<string>(TypeCache.GetMethodsWithAttribute<BridgeToolAttribute>()
                 .Where(m => assemblies.Contains(m.Module.Assembly.GetName().Name))
                 .Select(m => ((BridgeToolAttribute)Attribute.GetCustomAttribute(m, typeof(BridgeToolAttribute))).Name)
@@ -28,7 +28,7 @@ namespace UnityAiBridge.Editor.Tests
                 .Concat(OtherWords));
             var root = Path.GetFullPath("Packages/com.unityaibridge");
 
-            var unknown = new[] { "Tools", "Tools.UGui", "Editor", "Sdk" }
+            var unknown = new[] { "Tools", "Tools.UGui", "Tools.TestRunner", "Editor", "Sdk" }
                 .SelectMany(folder => Directory.GetFiles(Path.Combine(root, folder), "*.cs", SearchOption.AllDirectories))
                 .SelectMany(file => Regex.Matches(File.ReadAllText(file), @"\b[a-z]+(_[a-z]+)+\b").Cast<Match>().Select(m => Path.GetFileName(file) + ": " + m.Value))
                 .Where(found => !known.Contains(found.Substring(found.IndexOf(' ') + 1)))

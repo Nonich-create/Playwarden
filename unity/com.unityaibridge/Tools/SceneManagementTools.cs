@@ -230,7 +230,7 @@ namespace UnityAiBridge.Tools
                 return dirty;
             }
 
-            var names = string.Join(", ", dirty.Select(s => $"'{SceneAccess.NameOf(s)}'" + (s.path.Length > 0 ? $" ({s.path})" : " (never saved)")));
+            var names = SceneAccess.NamesWithPaths(dirty);
             switch (mode)
             {
                 case UnsavedMode.Fail:
