@@ -132,6 +132,12 @@
 | `COMPILATION_FAILED` | код для `execute_csharp` не компилируется; ничего не запущено. В ответе `diagnostics[]{line, column, message}`. Этот код ставит только сервер |
 | `PROTOCOL_MISMATCH` | не та версия или нарушен порядок рукопожатия |
 | `AGENT_STOPPED` | пользователь остановил агентов кнопкой Emergency Stop в окне Window > Unity AI Bridge. Ничего не выполнялось и не менялось. Повторять нельзя: флаг снимает только пользователь кнопкой Start. Отказ приходит на любой вызов, в том числе с неверным `requestId`, на `get_compile_references` и на шаг `execute_batch` (пакет откатывается, как при отмене) |
+| `TESTS_ALREADY_RUNNING` | прогон тестов уже идёт: начат через `run_tests`, начат пользователем в редакторе или ещё останавливается после отмены. Второй не начинается. Итог своего прогона отдаёт `get_operation`, остановить его можно через `cancel_operation` |
+| `PACKAGE_RESOLVE_FAILED` | `change_packages`: Unity не разрешил пакеты, имя не найдено, или скрипты с ними не компилируются. Записи этого вызова в `Packages/manifest.json` и `Packages/packages-lock.json` возвращены (чужие правки остаются), Unity прочитал их снова; в сообщении причина и ошибки компиляции |
+| `BUILD_TARGET_NOT_INSTALLED` | `build_player`, `switch_build_target`: у этого редактора нет модуля платформы. В подсказке перечислены установленные платформы; модули добавляет пользователь в Unity Hub |
+| `BUILD_TARGET_NOT_ACTIVE` | `build_player`: сборка делается только для активной платформы. Подсказка называет `switch_build_target` и предупреждает, что переимпорт проекта может идти десятки минут |
+| `UNITY_VERSION_NOT_INSTALLED` | `open_unity_project`, `restart_unity_editor`: в папках Unity Hub нет редактора версии из `ProjectVersion.txt`. Сервер ничего не скачивает и не открывает проект другой версией. Этот код ставит только сервер |
+| `BRIDGE_NOT_INSTALLED` | `open_unity_project`, `restart_unity_editor`: в `Packages/manifest.json` проекта нет пакета `com.unityaibridge` (и нет такой папки в `Packages/`), либо манифест не читается. Редактор не запускали. Этот код ставит только сервер |
 
 Исключение — `EDITOR_NOT_CONNECTED` в ответе `get_operation` и `cancel_operation`: редактор не удалось спросить, и судьба
 команды неизвестна. Повторять её по этому ответу нельзя.
@@ -147,10 +153,10 @@
 Команду не повторяют, а спрашивают `get_operation`. В двух последних случаях он итога не даст: нужно посмотреть, что
 изменилось в проекте.
 
-В инструментах доступны только шестнадцать из них: `ToolErrorCodes` в SDK — `INVALID_ARGUMENTS`, `OBJECT_NOT_FOUND`,
+В инструментах доступны только двадцать из них: `ToolErrorCodes` в SDK — `INVALID_ARGUMENTS`, `OBJECT_NOT_FOUND`,
 `AMBIGUOUS_OBJECT`, `ACCESS_DENIED`, `WRONG_EDITOR_STATE`, `TOOL_FAILED`, `SCENE_DIRTY`, `ASSET_IN_USE`, `ASSET_EXISTS`,
 `PREFAB_IMMUTABLE`, `INPUT_BACKEND_UNSUPPORTED`, `UI_BLOCKED`, `TMP_RESOURCES_MISSING`, `UXML_INVALID`,
-`CLIP_READ_ONLY`, `AGENT_STOPPED`. Остальные ставит сам мост.
+`CLIP_READ_ONLY`, `AGENT_STOPPED`, `TESTS_ALREADY_RUNNING`, `PACKAGE_RESOLVE_FAILED`, `BUILD_TARGET_NOT_INSTALLED`, `BUILD_TARGET_NOT_ACTIVE`. Остальные ставит сам мост.
 
 ## Что видит агент
 
@@ -165,6 +171,35 @@
 Инструменты сервера (`get_editor_status`, `select_unity_instance`, `get_operation`, `cancel_operation`, `execute_csharp`)
 в протокол редактора не входят: `get_operation` и `cancel_operation` лишь отправляют `query` и `cancel`, а `execute_csharp` — две
 команды `call`, о них ниже.
+
+## Запуск редактора (`open_unity_project`, `restart_unity_editor`, `quit_editor`)
+
+Пока редактора нет, плагина тоже нет, поэтому открывает и перезапускает его сервер (`src/UnityAiBridge.Server/Editor/EditorLauncher.cs`). Оба инструмента сервера
+в протокол редактора не входят. Оба не только читают (`readOnlyHint: false`) и запускают программу этого компьютера (`openWorldHint: true`), поэтому клиент спрашивает
+пользователя; `restart_unity_editor` ещё `destructiveHint: true`. Уровень доступа сервер не проверяет: пока редактор закрыт, настроек пользователя у него нет.
+
+- `open_unity_project(path)`: версия из `ProjectSettings/ProjectVersion.txt` (только вид `6000.0.30f1`: она становится именем папки), программа — в папках Unity Hub
+  (`%ProgramFiles%\Unity\Hub\Editor`, папка из `%APPDATA%\UnityHub\secondaryInstallPath.json`; на macOS и Linux — свои), без скачивания. Открывается только проект,
+  у которого в `manifest.json` есть мост (`BRIDGE_NOT_INSTALLED`): открытие запускает код проекта. Открытый проект только выбирается (`alreadyOpen`). Проект, чей
+  `Temp/UnityLockfile` занят, а моста на связи нет, — `WRONG_EDITOR_STATE`; забытый после сбоя файл не мешает. Аргументы процесса — по одному (`ArgumentList`), без оболочки:
+  пробелы и `&` в пути безопасны. Рабочая папка процесса — проект. Окружение — то, что у сервера, без переменных клиента и моста (`CLAUDE*`, `ANTHROPIC_*`, `MCP_*`, `CURSOR_*`,
+  `CODEX_*`, `UNITY_AI_BRIDGE*`, `AI_AGENT`, `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS`); имена убранных пишутся в журнал сервера. Отдельный `-logFile` лежит в `%LOCALAPPDATA%/UnityAiBridge/editors` (пять последних; `get_editor_status` читает его, если он новее
+  `Editor.log`). Ждёт файл экземпляра до 10 минут и сообщает о ходе (`progress`), потом выбирает этот редактор для сеанса, **и когда открыто несколько**, и ждёт до двух минут
+  готового соединения. Ответ: `opened`, `alreadyOpen`, `projectPath`, `unityVersion`, `pid`, `instanceId`, `state`, `seconds`, `logFile`, `note`; при Emergency Stop в `note` об этом сказано.
+- Неудачный запуск — `error` и второй блок `{pid, stillRunning, logFile, compileErrors[], compileErrorsNote}`. Из журнала Unity наружу выходят **только строки `error CS`** (до 50,
+  каждая до 500 знаков): в нём токен Unity Hub и данные лицензии. Ошибки компиляции видны сразу, не дожидаясь срока (Unity остался в Safe Mode и работает); процесс, завершившийся
+  при старте, — `TOOL_FAILED` с кодом выхода; срок вышел — `TIMEOUT`. Сервер **никогда не завершает процесс**: ни при ошибке, ни при отмене клиентом.
+- `restart_unity_editor()`: версия и манифест проверяются **до** вопроса редактору (иначе его закрыли бы без пути назад). Потом `quit_editor` — один раз, команда не
+  повторяется, даже если связь оборвалась до ответа (`OUTCOME_UNKNOWN` не мешает ждать выхода). Ждёт конца процесса до 3 минут (`TIMEOUT`, если окно ждёт пользователя;
+  ничего не запущено), ждёт, пока освободится `Temp/UnityLockfile` (до 15 с), и открывает проект как `open_unity_project`. Отказ `quit_editor` (`SCENE_DIRTY`, `AGENT_STOPPED`,
+  `ACCESS_DENIED`) приходит агенту как есть. Emergency Stop после согласия редактора — сразу `AGENT_STOPPED`; редактор согласился, но через 15 с всё ещё работает (появилась
+  несохранённая работа) — `WRONG_EDITOR_STATE`. В обоих случаях он остаётся открытым. Одновременно идёт один запуск или перезапуск (`WRONG_EDITOR_STATE`).
+- `quit_editor` — инструмент редактора: `Administrative` (выключен по умолчанию), Edit Mode, `destructive`, вне `execute_batch`, без Undo. Отказывает с `SCENE_DIRTY`, пока есть
+  несохранённая сцена, префаб в Prefab Mode, документ UI Builder или ассет (кроме `ProjectSettings/`: их Unity пишет при закрытии сам), и с `WRONG_EDITOR_STATE`, пока идут
+  тесты, сборка, смена пакетов или платформы. Отвечает **до** закрытия: выход назначен на `EditorApplication.update` через 1,5 с (не `delayCall`), его срок лежит в `SessionState` и переживает перезагрузку
+  скриптов, а следующий редактор его не наследует. Перед выходом проверка идёт снова: работа, появившаяся за эти секунды, отменяет выход. Повторный вызов, пока редактор закрывается,
+  отвечает `alreadyClosing` и ничего не назначает. Emergency Stop отказывает на входе, как любому вызову, и остаётся после перезапуска: он хранится в `EditorPrefs`. Нажатие Stop
+  в 1,5 с между ответом и выходом отменяет выход, и Start его не возвращает.
 
 ## История и контрольные точки (инструменты)
 
@@ -292,7 +327,7 @@
 ## Отмена (`undo_operation`)
 
 Параметры: `requestId` и `includeLater` (по умолчанию `false`). Инструмент отказывает и ничего не меняет, если:
-- команда выполнена до перезапуска редактора;
+- команда выполнена до перезапуска редактора (кроме оборванного или неудачного `change_packages`: его файлы возвращаются и после перезапуска);
 - команда вызвана в Edit Mode, а сейчас Play Mode;
 - команда или более поздняя команда ещё не закончилась;
 - после команды были другие изменения, а `includeLater` не передан;

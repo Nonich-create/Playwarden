@@ -233,6 +233,25 @@ public static class E2ETools
         return ToolResult.Ok();
     }
 
+    [BridgeTool("e2e_user_tests", "Starts the tests of the game as the user does in the window Test Runner.", UsesUndo = false)]
+    public static ToolResult UserTests(string assembly)
+    {
+        // Scripts without an assembly definition have no reference to the test framework.
+        const string space = "UnityEditor.TestTools.TestRunner.Api.";
+        var framework = Assembly.Load("UnityEditor.TestRunner");
+        var filterType = framework.GetType(space + "Filter", true);
+        var filter = Activator.CreateInstance(filterType);
+        filterType.GetField("testMode").SetValue(filter, Enum.Parse(framework.GetType(space + "TestMode", true), "PlayMode"));
+        filterType.GetField("assemblyNames").SetValue(filter, new[] { assembly });
+        var filters = Array.CreateInstance(filterType, 1);
+        filters.SetValue(filter, 0);
+        var settings = Activator.CreateInstance(framework.GetType(space + "ExecutionSettings", true), new object[] { filters });
+        var api = ScriptableObject.CreateInstance(framework.GetType(space + "TestRunnerApi", true));
+        api.GetType().GetMethod("Execute").Invoke(api, new[] { settings });
+        UnityEngine.Object.DestroyImmediate(api);
+        return ToolResult.Ok();
+    }
+
     [BridgeTool("e2e_refuse_next_play", "Stops the next start of the game before it begins, as scripts of projects do.", UsesUndo = false)]
     public static ToolResult RefuseNextPlay()
     {
@@ -288,6 +307,15 @@ public static class E2ETools
         }
     }
 
+    [BridgeTool(
+        "e2e_fail_next_build", "Makes the next build of the player fail in its preparation with this message, as a script of a project may do. An empty message cancels it.",
+        Access = AccessLevel.ReadOnly, UsesUndo = false)]
+    public static ToolResult FailNextBuild(string message)
+    {
+        BuildStopper.FailWith = string.IsNullOrEmpty(message) ? null : message;
+        return ToolResult.Ok();
+    }
+
     private static void WaitFor(string file)
     {
         var limit = DateTime.UtcNow.AddSeconds(30);
@@ -303,10 +331,19 @@ public static class E2ETools
 
         public static bool Reached { get; private set; }
 
+        public static string FailWith { get; set; }
+
         public int callbackOrder => 0;
 
         public void OnPreprocessBuild(BuildReport report)
         {
+            if (FailWith != null)
+            {
+                var message = FailWith;
+                FailWith = null;
+                throw new BuildFailedException(message);
+            }
+
             if (File != null)
             {
                 Reached = true;

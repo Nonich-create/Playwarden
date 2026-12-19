@@ -23,6 +23,7 @@ Unity AI Bridge: MCP-сервер (.NET 10) + пакет Unity + SDK инстр�
 | `Tools/` | `UnityAiBridge.Tools` | только Sdk |
 | `Tools.InputSystem/` | `UnityAiBridge.Tools.InputSystem` | Sdk, Tools, Input System; собирается, только если пакет Input System установлен (`UAB_INPUT_SYSTEM`), и сообщает о себе через `InputBackends.Register` |
 | `Tools.UGui/` | `UnityAiBridge.Tools.UGui` | Sdk, Tools, uGUI, TextMeshPro и Input System, если он установлен (`UAB_INPUT_SYSTEM`); собирается, только если установлен `com.unity.ugui` (`UAB_UGUI`), и сообщает о себе через `RuntimeUi.Register`; UI Toolkit проверяет сама `Tools` |
+| `Tools.TestRunner/` | `UnityAiBridge.Tools.TestRunner` | Sdk, Tools и Unity Test Framework; собирается, только если он установлен (`UAB_TEST_FRAMEWORK`) |
 | `Tests/Editor` | `UnityAiBridge.Editor.Tests` | `defineConstraints: UNITY_INCLUDE_TESTS` |
 | `Tests/Editor.UGui` | `UnityAiBridge.Tools.UGui.Tests` | тесты `Tools.UGui`; `defineConstraints: UAB_UGUI`; `UiTestBase` и `DispatcherHarness` из `Tests/Editor` |
 | `Tests/Components` | `UnityAiBridge.TestComponents` | тестовые MonoBehaviour: редакторские скрипты Unity не принимает; разрешён `unsafe` |
@@ -154,6 +155,42 @@ E2E требует закрытого `unity/TestProject`, открывает о
 - Для выключенных элементов Unity не считает раскладку: их `RectTransform` под `LayoutGroup` хранит старое место (`outdated` в `get_ui_layout`).
 - `UnityEvent` в автосвойстве не сериализуется: `UnityEventTools` добавит слушатель только в памяти. Проверять по `SerializedObject`.
 - Процессы Unity останавливать только те, что запущены этой работой, по их id.
+- Тестовый раннер (`Tools.TestRunner`): на отмену и на обрыв он не отвечает, после перезагрузки домена забывает слушателей. Конец прогона узнают по
+  внутреннему `TestRunnerApi.IsRunActive`, а не по `RunFinished`: сцены возвращаются позже. Если домен перезагрузился посреди теста в игре, раннер бросает свою сцену
+  `Assets/InitTestScene*` и `runInBackground`: их возвращает `TestRunTracker`. Прогон откатывает всё с текущей группы Undo, поэтому `Start` открывает новую.
+- Зависший прогон пользователя узнаёт `EditorTestRunner.WaitsForGame` по внутренностям test-framework (отражение): переименуют — прогон снова считается идущим.
+- Отмена работает только в своём сеансе редактора, кроме записей `CommandJournal.OutlivesTheEditor` (прерванная `change_packages`).
+- Пока игра завершается, `isPlaying` верно, а `isPlayingOrWillChangePlaymode` уже ложно: проверять оба.
+- Внутри прогона тестов второй не запустить: `TestRunToolsTests` играет раннер сам (`FakeRunner`), настоящий проверяют `TestRunTests` (E2E).
+- Файлы `ProjectSettings/*.asset` Unity пишет сам только при закрытии, а `AssetDatabase.SaveAssetIfDirty` их не пишет. `SettingsSections.Save` пишет их через копии из
+  `InternalEditorUtility.LoadSerializedFileAndForget` (объекты из `LoadAllAssetsAtPath` Unity писать отказывается) и уничтожает копии, иначе в редакторе остаётся второй
+  менеджер того же вида. После записи `ClearDirty`: иначе `undo_operation` принимает объекты за несохранённую работу пользователя. Файл, изменённый на диске, редактор перечитывает при `AssetDatabase.Refresh` и
+  `ImportAsset`, даже поверх несохранённых правок: перед записью — `SettingsFiles.RequireCurrent`. Без Refresh файл, возвращённый из копии, он не перечитывает: `SettingsMemory.Reload` (вызывает `FileBackupService.Restore`) копирует его в объекты. Тесты настроек сверяют файлы по байтам и возвращают их в `TearDown`;
+  перечитывать в тесте `AudioManager` не нужно: Unity пишет в журнал ассерт (`ADTM`), и тест падает.
+- Пакеты (`PackageTools`): `Client.AddAndRemove` может обрушить компиляцию, поэтому перед ним копии `manifest.json` и `packages-lock.json` для возврата лежат в `Library/UnityAiBridge/PackageChanges`
+  (копии для `undo_operation` — в журнале), и запрос `Request` Unity теряется вместе с доменом. Итог читают по самим файлам (`PackageFiles`), а не по запросу; тишина редактора
+  (`PackageEnvironment.Settle`) отделяет «установлено» от «компиляция ещё не началась». Тесты играют Package Manager (`IPackageClient`) и редактор (`EditorView`), файлы пакетов —
+  во временном проекте (`PackageFiles.RootOverride`); настоящий — `PackageTests` (E2E, нужна сеть или кэш). Необязательная сборка с работой, которую смена пакетов не должна прерывать (тесты), сообщает о себе
+  через `ProjectActivity.Register`. `com.unity.inputsystem` при `activeInputHandler = 0` открывает модальное окно с перезапуском: сначала `set_settings` и перезапуск.
+- Сборка (`BuildTools`): `BuildPipeline.BuildPlayer` держит главный поток, поэтому `build_player` идёт через `CompleteWhen`, и сборку запускает опрос диспетчера через обновление после ответа о ходе
+  (состояние `Building` объявляет `BuildWatcher` в начале сборки). Итог `BuildReports` пишет в `Library/UnityAiBridge/Builds/<requestId>.json` до сборки (`Running`) и после неё: запись есть — команда
+  второй раз не собирает (оборванная читается как `Interrupted`), поэтому тесты с настоящим проектом берут уникальные `requestId`. Выходная папка — только внутри `Builds/` и только своя
+  (`BuildPaths`, файл `.unityaibridge-build` со всеми файлами прошлой сборки моста, их размером и временем; `building` — сборка оборвана): сборка WebGL очищает папку, чужие файлы так не потерять. `EditorBuildSettings.scenes` Unity пишет в
+  `ProjectSettings/EditorBuildSettings.asset` только при закрытии: `set_build_scenes` пишет файл через `SettingsSections.Save`. Тесты играют систему сборки (`IBuildClient`, `BuildClients.Current`) и
+  временный корень (`BuildPaths.RootOverride`); настоящая сборка пустой сцены Windows — `BuildToolsTests` (около 30 с без кэша, 2 с с ним), с ошибкой в самом начале сборки — `BuildTests` (E2E,
+  `e2e_fail_next_build`): `IPreprocessBuildWithReport` из сборки тестов Unity не вызывает.
+- `BuildProfile.SetActiveBuildProfile` запускает компиляцию, и она срывает тесты после него: в тесте профиль подставляет `FakeBuild.SceneOwner`. При активном профиле со своим списком
+  `EditorBuildSettings.scenes` — список профиля, список настроек — `globalScenes`.
+- Раннер Unity вечно ждёт первый тест, если игру остановили до него: через 5 с такой прогон снимает `TestRunTracker.StopStuckRunner`. `ProjectSettings.asset`, записанный во время прогона
+  Play Mode, хранит чужой `runInBackground: 1`, и E2E после этого падает: вернуть файл из HEAD.
+- Фильтр раннера только по сборке или категории запускает и тесты `[Explicit]`: `EditorTestRunner.CreateFilter` добавляет имя с `!`. `Client.SearchAll` не отдаёт `com.unity.nuget.*`: их находит
+  `Client.Search(имя)`.
+- Смена пакетов и платформы на время ожидания записана в `ProjectChange` (`SessionState`) и занимает проект через `ProjectActivity`. Запись файла поверх другого — `FileSwap`, адреса в текстах —
+  `Secrets.Hide`.
+- Запуск редактора (`Server/Editor/EditorLauncher`): сервер открывает Unity только по версии из `ProjectVersion.txt` (она становится именем папки: `UnityInstalls.IsVersion`) и только проект
+  с мостом в манифесте; процесс не завершает никогда, а его `-logFile` отдельный: из журнала наружу выходят лишь строки `error CS` (`EditorLog.ReadCompileErrors`), остальное — токен Unity
+  Hub и лицензия. Тесты не запускают Unity: процесс играет `FakeStarter`, редактор — `FakeEditor`. `quit_editor` выходит через `EditorApplication.update` после ответа
+  (`EditorExit`, срок в `SessionState`), перед выходом проверяет всё снова и отменяется Emergency Stop (`AgentSignals.Stopped`). Выход редактора в тестах — `EditorExit.Exit`.
 - Журнал команд хранит историю изменений: следующая изменяющая команда ждёт, пока закрыта запись предыдущей (`ChangeRecorder.IsClosing`). Новый инструмент
   с `CompleteWhen` обязан ставить `AllowInBatch = false` (тест `Tools_that_may_wait_are_declared`); файлы в пакете принадлежат запросу пакета.
 - Окно редактора снимать только через `GrabPixels` его вида (`BridgePanelTests.Save`), никогда не читать экран: на нём чужие программы пользователя.

@@ -46,6 +46,38 @@ namespace UnityAiBridge.Sdk
             }
         }
 
+        /// <summary>For a tool that closes the editor: Unity asks about every document that has unsaved changes.</summary>
+        /// <param name="reason">Why the changes stand in the way.</param>
+        /// <exception cref="ToolException">A document has unsaved changes, or it is not known whether one has.</exception>
+        public static void RequireNoneUnsaved(string reason)
+        {
+            State? state;
+            try
+            {
+                state = Source();
+            }
+            catch (Exception e)
+            {
+                state = new State { Problem = $"{e.GetType().Name}: {e.Message}" };
+            }
+
+            if (state?.Problem != null)
+            {
+                throw new ToolException(
+                    ToolErrorCodes.SceneDirty,
+                    $"UI Builder is open, and it cannot be told whether it has unsaved changes ({state.Problem}), and {reason}. Nothing was changed.",
+                    "Ask the user to save the document and to close the UI Builder window, then call again.");
+            }
+
+            if (state is { Unsaved: true })
+            {
+                throw new ToolException(
+                    ToolErrorCodes.SceneDirty,
+                    $"The document that is open in UI Builder ({string.Join(", ", state.Documents.Take(3))}) has unsaved changes, and {reason}. Nothing was changed.",
+                    "Ask the user to save the document in UI Builder, or to discard the changes by closing the window, then call again.");
+            }
+        }
+
         /// <summary>For tools that delete files: Unity asks about a UXML of the open document also when everything is saved.</summary>
         /// <param name="paths">Assets and folders.</param>
         /// <param name="outcome">What the caller has done so far.</param>

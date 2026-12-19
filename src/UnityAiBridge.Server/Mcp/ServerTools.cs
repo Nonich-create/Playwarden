@@ -1,10 +1,12 @@
 using System.ComponentModel;
 using Microsoft.Extensions.Logging;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Newtonsoft.Json.Linq;
 using UnityAiBridge.Protocol;
 using UnityAiBridge.Server.Connection;
+using UnityAiBridge.Server.Editor;
 
 namespace UnityAiBridge.Server.Mcp;
 
@@ -18,6 +20,7 @@ internal sealed class ServerTools
 
     private readonly EditorConnection _connection;
     private readonly InstanceLocator _locator;
+    private readonly EditorLauncher _launcher;
     private readonly string _editorLogPath;
     private readonly Func<IReadOnlyCollection<int>, bool> _isEditorWithoutBridgeRunning;
     private readonly TimeSpan _selectTimeout;
@@ -28,6 +31,7 @@ internal sealed class ServerTools
     public ServerTools(
         EditorConnection connection,
         InstanceLocator locator,
+        EditorLauncher launcher,
         string editorLogPath,
         Func<IReadOnlyCollection<int>, bool> isEditorWithoutBridgeRunning,
         TimeSpan selectTimeout,
@@ -35,6 +39,7 @@ internal sealed class ServerTools
     {
         _connection = connection;
         _locator = locator;
+        _launcher = launcher;
         _editorLogPath = editorLogPath;
         _isEditorWithoutBridgeRunning = isEditorWithoutBridgeRunning;
         _selectTimeout = selectTimeout;
@@ -59,6 +64,35 @@ internal sealed class ServerTools
             ReadOnly = false,
             Destructive = false,
             OpenWorld = false
+        });
+        yield return McpServerTool.Create(OpenUnityProjectAsync, new McpServerToolCreateOptions
+        {
+            Name = "open_unity_project",
+            Description = "Starts the Unity editor for a project whose editor is closed, waits until the bridge is connected (up to 10 minutes: the first start of a "
+                          + "project imports all of it), and uses this editor for all further commands of the session, also when other editors are open. "
+                          + "The editor is the version of ProjectSettings/ProjectVersion.txt, from the folders of Unity Hub: nothing is downloaded or installed "
+                          + "(UNITY_VERSION_NOT_INSTALLED), and the project is never opened with another version. A project is opened only when its Packages/manifest.json "
+                          + "has the package com.unityaibridge (BRIDGE_NOT_INSTALLED), because opening it runs the code of the project. "
+                          + "A project that is open already is only selected. The answer has the process id. When the scripts do not compile, Unity stays in Safe Mode "
+                          + "without the bridge, and the answer gives the 'error CS' lines of its log at once. Nothing is closed or killed: a window that waits for the user "
+                          + "ends the call with TIMEOUT, and the editor goes on running.",
+            ReadOnly = false,
+            Destructive = false,
+            // It runs a program of this machine, which loads the code of the project.
+            OpenWorld = true
+        });
+        yield return McpServerTool.Create(RestartUnityEditorAsync, new McpServerToolCreateOptions
+        {
+            Name = "restart_unity_editor",
+            Description = "Closes the editor in use and starts the project again, for what Unity applies only at its start. It asks the editor with quit_editor, which needs "
+                          + "the access level Administrative (off by default) and refuses while a scene, a prefab in Prefab Mode or an asset has unsaved changes (SCENE_DIRTY), "
+                          + "while tests run or a build goes on, and in Play Mode; with Emergency Stop pressed it is refused (AGENT_STOPPED). quit_editor is sent once and never repeated. "
+                          + "Then it waits until the process has ended, starts the project as open_unity_project does and waits for the bridge. The version and the manifest are checked "
+                          + "before the editor is asked. Unfinished commands do not survive: ask get_operation about them afterwards. "
+                          + "The server never kills the editor: when a window of it waits for the user, the call ends with TIMEOUT and nothing is started.",
+            ReadOnly = false,
+            Destructive = true,
+            OpenWorld = true
         });
         yield return McpServerTool.Create(GetOperationAsync, new McpServerToolCreateOptions
         {
@@ -99,6 +133,25 @@ internal sealed class ServerTools
         });
     }
 
+    private Task<CallToolResult> OpenUnityProjectAsync(
+        [Description("The folder of the Unity project, the one that holds Assets and ProjectSettings")] string path,
+        IProgress<ProgressNotificationValue> progress,
+        CancellationToken cancellationToken)
+    {
+        return GuardAsync(async () => ToolResults.FromJson(await _launcher.OpenAsync(path, Report(progress), cancellationToken)));
+    }
+
+    private Task<CallToolResult> RestartUnityEditorAsync(IProgress<ProgressNotificationValue> progress, CancellationToken cancellationToken)
+    {
+        return GuardAsync(async () => ToolResults.FromJson(await _launcher.RestartAsync(Report(progress), cancellationToken)));
+    }
+
+    private static Action<string> Report(IProgress<ProgressNotificationValue> progress)
+    {
+        var count = 0;
+        return message => progress.Report(new ProgressNotificationValue { Progress = ++count, Message = message });
+    }
+
     private Task<CallToolResult> GetOperationAsync(
         [Description("The requestId from the answer of the command")] string requestId,
         CancellationToken cancellationToken)
@@ -121,7 +174,7 @@ internal sealed class ServerTools
         }
         catch (BridgeException e)
         {
-            return ToolResults.FromError(e.Error);
+            return ToolResults.FromError(e.Error, e.Details);
         }
     }
 
@@ -220,7 +273,7 @@ internal sealed class ServerTools
         };
         try
         {
-            var errors = EditorLog.ReadCompileErrors(_editorLogPath);
+            var errors = EditorLog.ReadCompileErrors(_launcher.NewestLog(_editorLogPath));
             if (errors.Count > 0)
             {
                 result["compileErrors"] = new JArray(errors);

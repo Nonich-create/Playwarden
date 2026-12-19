@@ -1085,6 +1085,8 @@ namespace UnityAiBridge.Editor.Dispatching
                 ReleaseCurrent();
             }
 
+            // The sender may ask for the state at once, and a build that has just ended in this poll left its own.
+            _state.Refresh();
             bool heard;
             lock (_gate)
             {

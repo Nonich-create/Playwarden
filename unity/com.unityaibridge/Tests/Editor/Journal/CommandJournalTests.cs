@@ -78,6 +78,56 @@ namespace UnityAiBridge.Editor.Tests.Journal
         }
 
         [Test]
+        public void Password_in_an_address_does_not_get_into_the_file_and_the_rest_of_the_answer_stays()
+        {
+            var data = new JObject
+            {
+                ["list"] = new JArray("https://me:S3cret@host/a.git", 5, new JObject { ["at"] = "2026-12-18T10:00:00Z", ["text"] = "see https://host/a?token=S3cret" }), ["none"] = null
+            };
+            var failure = Failure("r2", ErrorCodes.ToolFailed, "Cannot clone https://me:S3cret@host/a.git");
+            failure.Error.Hint = "Open https://me:S3cret@host";
+            Journal.Start("r1", "look", null, false, 3, AccessLevel.SceneWrite);
+            Journal.Start("r2", "look", null, false, 4, AccessLevel.SceneWrite);
+
+            Journal.Finish("r1", CommandStatus.Succeeded, Result("r1", data), false);
+            Journal.Finish("r2", CommandStatus.Failed, failure, false);
+            Journal.MarkUndone("r1");
+            _store.Reload();
+
+            Assert.That(_store.ReadJournal(), Does.Not.Contain("S3cret"));
+            var saved = Journal.ReadResult("r1").Data;
+            Assert.That((string)saved["list"][0], Is.EqualTo("https://***@host/a.git"));
+            Assert.That((int)saved["list"][1], Is.EqualTo(5));
+            Assert.That((string)saved["list"][2]["at"], Is.EqualTo("2026-12-18T10:00:00Z"));
+            Assert.That((string)saved["list"][2]["text"], Is.EqualTo("see https://host/a?token=***"));
+            Assert.That(Journal.ReadResult("r2").Error.Code, Is.EqualTo(ErrorCodes.ToolFailed));
+            Assert.That(Journal.ReadResult("r2").Error.Message, Is.EqualTo("Cannot clone https://***@host/a.git"));
+            Assert.That(Journal.ReadResult("r2").Error.Hint, Is.EqualTo("Open https://***@host"));
+            Assert.That(data.ToString() + failure.Error.Message, Does.Contain("me:S3cret"), "The answer to the sender is not touched.");
+        }
+
+        [Test]
+        public void Change_of_packages_that_was_cut_off_is_not_pushed_out_of_the_journal_of_the_next_session()
+        {
+            _store.Dispose();
+            _store = new TestStore(20000);
+            Journal.Start("cut", "change_packages", null, false, null, AccessLevel.PackageManagement);
+            Journal.Start("scene", "plant", null, false, 5, AccessLevel.SceneWrite);
+            _store.Restart("session-2");
+            Journal.Finish("cut", CommandStatus.Interrupted, Failure("cut", ErrorCodes.OutcomeUnknown, "cut off"), false);
+            Journal.Finish("scene", CommandStatus.Interrupted, Failure("scene", ErrorCodes.OutcomeUnknown, "cut off"), false);
+
+            for (var i = 0; i < 20; i++)
+            {
+                Read(i, 5000);
+            }
+
+            Assert.That(Journal.TryGet("cut", out var entry), Is.True);
+            Assert.That(Journal.CanUndo(entry), Is.True);
+            Assert.That(Journal.Contains("scene"), Is.False);
+        }
+
+        [Test]
         public void Journal_is_read_again_after_a_reload()
         {
             Journal.Start("r1", "plant", null, false, 3, AccessLevel.SceneWrite);

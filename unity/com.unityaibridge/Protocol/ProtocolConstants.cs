@@ -67,6 +67,18 @@ namespace UnityAiBridge.Protocol
 
         /// <summary>The user has pressed Emergency Stop in the editor: no command is run until the user presses Start.</summary>
         public const string AgentStopped = "AGENT_STOPPED";
+
+        // Project operations.
+        public const string TestsAlreadyRunning = "TESTS_ALREADY_RUNNING";
+        public const string PackageResolveFailed = "PACKAGE_RESOLVE_FAILED";
+
+        // Builds.
+        public const string BuildTargetNotInstalled = "BUILD_TARGET_NOT_INSTALLED";
+        public const string BuildTargetNotActive = "BUILD_TARGET_NOT_ACTIVE";
+
+        // Starting the editor. Only the server gives them.
+        public const string UnityVersionNotInstalled = "UNITY_VERSION_NOT_INSTALLED";
+        public const string BridgeNotInstalled = "BRIDGE_NOT_INSTALLED";
     }
 
     public enum EditorState

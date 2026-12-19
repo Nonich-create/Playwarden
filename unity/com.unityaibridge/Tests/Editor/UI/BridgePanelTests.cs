@@ -10,6 +10,7 @@ using NUnit.Framework;
 using UnityAiBridge.Editor.BuiltinTools;
 using UnityAiBridge.Editor.Connection;
 using UnityAiBridge.Editor.History;
+using UnityAiBridge.Editor.Journal;
 using UnityAiBridge.Editor.Registry;
 using UnityAiBridge.Editor.Security;
 using UnityAiBridge.Editor.Tests.Dispatching;
@@ -557,6 +558,35 @@ namespace UnityAiBridge.Editor.Tests.UI
 
             Assert.That(Root.Q<Label>("history-note").text, Does.StartWith("Undone: WriteFile."));
             Assert.That(File.Exists(Folder + "/note.txt"), Is.False);
+        }
+
+        [Test]
+        public void User_undoes_a_change_of_packages_that_the_end_of_the_editor_has_cut_off_and_nothing_else_of_that_session()
+        {
+            AssetDatabase.CreateFolder("Assets", "AiBridgePanelTests");
+            _window.Close();
+            _host.Stop(EditorState.ShuttingDown);
+            var data = Path.Combine(_directory, "data");
+            using (var journal = new CommandJournal(data, "an-earlier-session"))
+            {
+                journal.Start("cut", "change_packages", null, false, null, AccessLevel.PackageManagement);
+                new FileBackupService(ProjectIdentity.ProjectPath, Path.Combine(data, "backups")).For("cut").RegisterCreated(Folder + "/half.txt");
+                File.WriteAllText(Folder + "/half.txt", "half");
+                journal.Start("scene", "Mark", null, false, 5, AccessLevel.SceneWrite);
+            }
+
+            _host = CreateHost();
+            _host.Start();
+            Show();
+            _panel.Select(BridgePanel.HistoryPage);
+
+            Assert.That(Root.Q<Button>("undo-scene").enabledSelf, Is.False);
+            Assert.That(Root.Q<Button>("undo-scene").tooltip, Does.Contain("before the last start"));
+            Press("undo-cut");
+
+            Assert.That(Root.Q<Label>("history-note").text, Does.StartWith("Undone: change_packages."));
+            Assert.That(Root.Q<Label>("history-note").text, Does.Contain("is kept: " + Folder + "/half.txt in "), "Nobody knows whether the user has changed it after the crash.");
+            Assert.That(File.Exists(Folder + "/half.txt"), Is.False);
         }
 
         // ----- checkpoints -----

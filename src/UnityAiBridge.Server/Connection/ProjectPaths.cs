@@ -17,6 +17,12 @@ internal static class ProjectPaths
         return (Normalize(directory) + "/").StartsWith(Normalize(project) + "/", Comparison);
     }
 
+    /// <summary>True when both paths name the same folder.</summary>
+    public static bool Same(string first, string second)
+    {
+        return string.Equals(Normalize(first), Normalize(second), Comparison);
+    }
+
     /// <summary>The Unity project around the directory, null when there is none.</summary>
     public static string? FindProject(string directory)
     {

@@ -49,7 +49,8 @@
   На вызовы он отвечает быстро: в тестах 1–21 мс. Модальное окно останавливает главный поток: `get_editor_status` покажет это.
 - Если при старте Unity есть ошибки компиляции, он входит в Safe Mode и пакет не загружается. Тогда
   `get_editor_status` отдаёт из `Editor.log` только строки `error CS`.
-- Нет инструментов для ландшафта, сборки и тестов проекта. См. [ROADMAP.md](ROADMAP.md).
+- Нет инструментов для ландшафта. См. [ROADMAP.md](ROADMAP.md).
+- Проект, тесты, профайлер и сборка: числа профайлера — редактора, не собранной игры; идущую сборку остановить нельзя; сборка WebGL, смена платформы, настоящий Build Profile, время GPU и открытие настоящего проекта не проверены (в тестах процесс Unity подставной).
 - Ассеты, префабы и скрипты:
   - ссылки на ассет ищутся в `Assets/`, во встроенных (embedded) и локальных (`file:`) пакетах и в несохранённых изменениях открытого,
     в остальных пакетах — нет; `find_unused_assets` приблизителен: он не видит ассеты, которые код грузит по имени;
@@ -155,6 +156,8 @@ Claude Code во всех папках. Тогда сессия вне прое�
 ## Инструменты
 
 Сервер: `get_editor_status` (отвечает и без открытой Unity), `select_unity_instance`, `get_operation`, `cancel_operation`.
+Запуск редактора: `open_unity_project` и `restart_unity_editor` (сервер; закрытый проект открывается версией из `ProjectVersion.txt` из папок Unity Hub, только с мостом в `manifest.json`),
+`quit_editor` (`Administrative`, выключен по умолчанию; отказывает при несохранённой работе). Подробности — [docs/protocol.md](docs/protocol.md).
 
 Сцена и объекты: `get_project_info`, `get_scene_hierarchy`, `get_game_object`, `find_game_objects`,
 `create_game_object`, `delete_game_object`, `set_transform`, `save_scene`.
@@ -198,6 +201,22 @@ Claude Code во всех папках. Тогда сессия вне прое�
 
 `save_scene` требует уровень `AssetWrite`, `recompile` — `ScriptWrite`, оба работают только в Edit Mode. `save_scene` с новым
 `path` работает как «Сохранить как»: прежний файл сцены остаётся, файл по новому пути заменяется.
+
+Проект: тесты, профайлер, настройки, пакеты, сборка, редактор (план `20261217-05-project-ops`). Уровень доступа — в скобках; уровни `ProjectSettingsWrite`,
+`PackageManagement`, `BuildExecution` и `Administrative` выключены по умолчанию, включите нужный в Preferences > AI Bridge.
+
+- тесты (категория `Test`): `list_tests` (`ReadOnly`), `run_tests` (`SceneWrite`; ждёт конца прогона, отказывает при несохранённых сценах `SCENE_DIRTY`);
+- профайлер (категория `Performance`, `ReadOnly`, не входят в `execute_batch`): `get_performance_summary` (кадры, память, GC), `get_profiler_hotspots` (самый тяжёлый код). Числа — редактора,
+  не собранной игры; в ответе названы измеренные кадры, а счётчик, который Unity не поддерживает, — `null`, не 0;
+- настройки (категория `Project`): `list_settings`, `get_settings` (`ReadOnly`), `set_settings` (`ProjectSettingsWrite`, Edit Mode; `undo_operation` возвращает и файл, и настройки в памяти;
+  пароли и ключи не показываются; поля, через которые попадает код, требуют ещё `CodeExecution` или `ScriptWrite`);
+- пакеты (категория `Project`): `list_packages`, `search_packages` (`ReadOnly`), `change_packages` (`PackageManagement`, Edit Mode; пакет из git или с локального пути выполняет чужой код;
+  ставит, убирает и меняет версию; отказывает, пока идут тесты или сборка; при ошибке возвращает свои записи в `manifest.json`; пароли в адресах скрыты);
+- сборка (категория `Build`): `get_build_settings`, `get_build_report` (`ReadOnly`), `set_build_scenes`, `switch_build_target`, `build_player` (`BuildExecution`, Edit Mode;
+  `build_player` пишет только в `Builds/` проекта и не трогает чужие файлы; идущую сборку не остановят ни `cancel_operation`, ни Emergency Stop);
+- редактор: `quit_editor` (`Administrative`; отказывает при несохранённой работе, отвечает до закрытия).
+
+Пример: `run_tests` для EditMode, при падении `get_profiler_hotspots` в Play Mode, `set_settings` для качества, `build_player` под Windows в `Builds/Win`.
 
 Сцены: `list_scenes`, `open_scene`, `create_scene`, `close_scene`, `set_active_scene`. Объекты: `duplicate_game_objects`,
 `update_game_objects`, `set_selection`.

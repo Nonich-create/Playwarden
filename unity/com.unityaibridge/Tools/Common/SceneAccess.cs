@@ -41,6 +41,12 @@ namespace UnityAiBridge.Tools
             return scene.name.Length == 0 ? "Untitled" : scene.name;
         }
 
+        /// <summary>For the text of an error: each with its file.</summary>
+        public static string NamesWithPaths(IEnumerable<Scene> scenes)
+        {
+            return string.Join(", ", scenes.Select(s => $"'{NameOf(s)}'" + (s.path.Length > 0 ? $" ({s.path})" : " (never saved)")));
+        }
+
         /// <summary>In Play Mode the last one is DontDestroyOnLoad, with the objects that outlive a change of scenes.</summary>
         public static List<Scene> Loaded()
         {

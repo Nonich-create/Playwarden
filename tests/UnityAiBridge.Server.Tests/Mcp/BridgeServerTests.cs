@@ -10,15 +10,18 @@ using ModelContextProtocol.Server;
 using Newtonsoft.Json.Linq;
 using UnityAiBridge.Protocol;
 using UnityAiBridge.Server.Connection;
+using UnityAiBridge.Server.Editor;
 using UnityAiBridge.Server.Mcp;
 using UnityAiBridge.Server.Tests.CodeExecution;
+using UnityAiBridge.Server.Tests.Editor;
 
 namespace UnityAiBridge.Server.Tests.Mcp;
 
 /// <summary>The whole server between a real MCP client and a fake editor.</summary>
 public sealed class BridgeServerTests : IAsyncLifetime
 {
-    private static readonly string[] OwnTools = ["cancel_operation", "execute_csharp", "get_editor_status", "get_operation", "select_unity_instance"];
+    private static readonly string[] OwnTools =
+        ["cancel_operation", "execute_csharp", "get_editor_status", "get_operation", "open_unity_project", "restart_unity_editor", "select_unity_instance"];
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
 
     private readonly TestDirectory _directory = new();
@@ -330,6 +333,117 @@ public sealed class BridgeServerTests : IAsyncLifetime
         {
             return await client.CallToolAsync(tool, new Dictionary<string, object?> { ["dryRun"] = dryRun }).AsTask().WaitAsync(Limit);
         }
+    }
+
+    [Fact]
+    public async Task Tools_that_start_and_restart_the_editor_are_listed_and_ask_the_user_before_they_run()
+    {
+        var client = await StartAsync();
+
+        var tools = (await client.ListToolsAsync()).ToDictionary(t => t.Name, t => t.ProtocolTool.Annotations!);
+
+        // Not read-only, and both run a program of this machine, which loads the code of the project.
+        Assert.Equal((false, false, true), (tools["open_unity_project"].ReadOnlyHint, tools["open_unity_project"].DestructiveHint, tools["open_unity_project"].OpenWorldHint));
+        Assert.Equal((false, true, true), (tools["restart_unity_editor"].ReadOnlyHint, tools["restart_unity_editor"].DestructiveHint, tools["restart_unity_editor"].OpenWorldHint));
+    }
+
+    [Fact]
+    public async Task Opening_a_project_reports_progress_and_the_editor_that_comes_up_gets_the_commands()
+    {
+        var project = MakeProject();
+        var starter = new FakeStarter();
+        FakeEditor? started = null;
+        starter.OnStart = (process, arguments) =>
+        {
+            started = new FakeEditor(_directory.Sub("instances"), "n", ProjectPaths.Normalize(project)) { Pid = process.Id, Tools = [FakeEditor.Tool("t")] };
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(300);
+                started.Open();
+            });
+        };
+        var client = await StartAsync(configure: s => Launching(s, starter, new LauncherOptions { ProgressInterval = TimeSpan.FromMilliseconds(50) }));
+        var reported = new ConcurrentQueue<ProgressNotificationValue>();
+
+        var result = await client.CallToolAsync(
+            "open_unity_project", new Dictionary<string, object?> { ["path"] = project }, progress: new Inline(reported.Enqueue)).AsTask().WaitAsync(Limit);
+
+        try
+        {
+            Assert.NotEqual(true, result.IsError);
+            var opened = JObject.Parse(Text(result));
+            Assert.Equal(777, (int)opened["pid"]!);
+            Assert.Equal("n", (string?)opened["instanceId"]);
+            Assert.Contains(reported, p => p.Message!.Contains("is started (process 777)"));
+            await WaitForAsync(async () => (await ToolNamesAsync(client)).Contains("t"));
+        }
+        finally
+        {
+            if (started != null)
+            {
+                await started.DisposeAsync();
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A_start_that_ends_in_compile_errors_gives_them_in_a_block_of_their_own_and_nothing_else_of_the_log()
+    {
+        var project = MakeProject();
+        var starter = new FakeStarter { OnStart = (_, arguments) => File.WriteAllText(arguments[3], "access token SECRET-TOKEN\nAssets/A.cs(1,2): error CS1002: ; expected\n") };
+        var client = await StartAsync(configure: s => Launching(s, starter, new LauncherOptions()));
+
+        var result = await client.CallToolAsync("open_unity_project", new Dictionary<string, object?> { ["path"] = project }).AsTask().WaitAsync(Limit);
+
+        Assert.True(result.IsError);
+        var error = JObject.Parse(((TextContentBlock)result.Content[0]).Text);
+        Assert.Equal(ErrorCodes.ToolFailed, (string?)error["code"]);
+        Assert.NotNull(error["hint"]);
+        var details = JObject.Parse(((TextContentBlock)result.Content[1]).Text);
+        Assert.Equal(777, (int)details["pid"]!);
+        Assert.Equal("Assets/A.cs(1,2): error CS1002: ; expected", (string?)Assert.Single(details["compileErrors"]!));
+        Assert.DoesNotContain("SECRET", string.Join(" ", result.Content.OfType<TextContentBlock>().Select(b => b.Text)));
+    }
+
+    [Fact]
+    public async Task A_project_without_the_bridge_is_refused_through_the_tool_and_nothing_is_started()
+    {
+        var project = MakeProject(manifest: """{ "dependencies": {} }""");
+        var starter = new FakeStarter();
+        var client = await StartAsync(configure: s => Launching(s, starter, new LauncherOptions()));
+
+        var result = await client.CallToolAsync("open_unity_project", new Dictionary<string, object?> { ["path"] = project }).AsTask().WaitAsync(Limit);
+
+        Assert.True(result.IsError);
+        Assert.Contains("BRIDGE_NOT_INSTALLED", Text(result));
+        Assert.Empty(starter.Calls);
+    }
+
+    [Fact]
+    public async Task A_restart_without_an_editor_in_use_says_what_to_do()
+    {
+        var client = await StartAsync();
+
+        var result = await client.CallToolAsync("restart_unity_editor").AsTask().WaitAsync(Limit);
+
+        Assert.True(result.IsError);
+        Assert.Contains(ErrorCodes.EditorNotConnected, Text(result));
+        Assert.Contains("open_unity_project", Text(result));
+    }
+
+    [Fact]
+    public async Task Status_reads_the_log_of_the_editor_that_the_server_has_started_when_it_is_the_newest()
+    {
+        var project = MakeProject();
+        await File.WriteAllTextAsync(Path.Combine(_directory.Path, "Editor.log"), "Assets/Old.cs(1,1): error CS0001: old\n");
+        File.SetLastWriteTimeUtc(Path.Combine(_directory.Path, "Editor.log"), DateTime.UtcNow.AddHours(-1));
+        var starter = new FakeStarter { OnStart = (_, arguments) => File.WriteAllText(arguments[3], "Assets/New.cs(1,1): error CS0002: new\n") };
+        var client = await StartAsync(editorWithoutBridge: true, configure: s => Launching(s, starter, new LauncherOptions()));
+        await client.CallToolAsync("open_unity_project", new Dictionary<string, object?> { ["path"] = project }).AsTask().WaitAsync(Limit);
+
+        var status = await StatusAsync(client);
+
+        Assert.Equal("Assets/New.cs(1,1): error CS0002: new", (string?)Assert.Single(status["editorWithoutBridge"]!["compileErrors"]!));
     }
 
     [Fact]
@@ -657,26 +771,58 @@ public sealed class BridgeServerTests : IAsyncLifetime
     }
 
     // The directories of the server in the home directory are not created here.
-    private async Task<McpClient> StartAsync(bool editorWithoutBridge = false, string home = "")
+    private async Task<McpClient> StartAsync(
+        bool editorWithoutBridge = false, string home = "", Func<BridgeServerSettings, BridgeServerSettings>? configure = null)
     {
-        var server = new BridgeServer(
-            new BridgeServerSettings
-            {
-                InstanceDirectory = Path.Combine(_directory.Path, home, "instances"),
-                ManifestDirectory = Path.Combine(_directory.Path, home, "manifests"),
-                WorkingDirectory = _directory.Path,
-                EditorLogPath = Path.Combine(_directory.Path, "Editor.log"),
-                IsEditorRunning = _ => true,
-                IsEditorWithoutBridgeRunning = _ => editorWithoutBridge,
-                Connection = new ConnectionOptions { ScanInterval = TimeSpan.FromMilliseconds(20) }
-            },
-            NullLoggerFactory.Instance);
+        var settings = new BridgeServerSettings
+        {
+            InstanceDirectory = Path.Combine(_directory.Path, home, "instances"),
+            ManifestDirectory = Path.Combine(_directory.Path, home, "manifests"),
+            WorkingDirectory = _directory.Path,
+            EditorLogPath = Path.Combine(_directory.Path, "Editor.log"),
+            IsEditorRunning = _ => true,
+            IsEditorWithoutBridgeRunning = _ => editorWithoutBridge,
+            Connection = new ConnectionOptions { ScanInterval = TimeSpan.FromMilliseconds(20) },
+            EditorLogDirectory = Path.Combine(_directory.Path, home, "editors")
+        };
+        var server = new BridgeServer(configure?.Invoke(settings) ?? settings, NullLoggerFactory.Instance);
         var transport = new StreamServerTransport(_toServer.Reader.AsStream(), _toClient.Writer.AsStream());
         _server = server.RunAsync(transport);
         _client = await McpClient.CreateAsync(
             new StreamClientTransport(_toServer.Writer.AsStream(), _toClient.Reader.AsStream()),
             new McpClientOptions { ProtocolVersion = _protocolVersion }).WaitAsync(Limit);
         return _client;
+    }
+
+    private string MakeProject(string? manifest = """{ "dependencies": { "com.unityaibridge": "file:../pkg" } }""")
+    {
+        var project = _directory.Sub("projects", "Game");
+        Directory.CreateDirectory(Path.Combine(project, "ProjectSettings"));
+        File.WriteAllText(Path.Combine(project, "ProjectSettings", "ProjectVersion.txt"), "m_EditorVersion: 6000.0.30f1\n");
+        Directory.CreateDirectory(Path.Combine(project, "Packages"));
+        File.WriteAllText(Path.Combine(project, "Packages", "manifest.json"), manifest!);
+        return project;
+    }
+
+    // A fake hub with the version of the project, a fake program, and times that suit a test.
+    private BridgeServerSettings Launching(BridgeServerSettings settings, FakeStarter starter, LauncherOptions options)
+    {
+        var hub = _directory.Sub("hub");
+        var program = UnityInstalls.ExecutableIn(hub, "6000.0.30f1");
+        Directory.CreateDirectory(Path.GetDirectoryName(program)!);
+        File.WriteAllText(program, "");
+        return settings with
+        {
+            Installs = new UnityInstalls([hub]),
+            ProcessStarter = starter,
+            Launcher = options with
+            {
+                PollInterval = TimeSpan.FromMilliseconds(20),
+                ErrorSettle = TimeSpan.FromMilliseconds(50),
+                LogScanInterval = TimeSpan.FromMilliseconds(100),
+                StartTimeout = TimeSpan.FromSeconds(8)
+            }
+        };
     }
 
     // Progress<T> would report on other threads and out of order.

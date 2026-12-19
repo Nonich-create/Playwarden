@@ -240,6 +240,7 @@ namespace UnityAiBridge.Editor
             // First: nothing new may start while the others are being stopped.
             _policy.Stop(reason);
             var count = _dispatcher.CancelAll("by the user", true);
+            AgentSignals.RaiseStopped();
             BridgeLog.Info($"Emergency stop: {count} commands were running, waiting or in the queue and were stopped or dropped.");
             return count;
         }

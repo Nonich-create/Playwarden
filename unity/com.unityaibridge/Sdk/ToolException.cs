@@ -42,5 +42,13 @@ namespace UnityAiBridge.Sdk
         public const string UxmlInvalid = "UXML_INVALID";
 
         public const string AgentStopped = "AGENT_STOPPED";
+
+        // Project operations.
+        public const string TestsAlreadyRunning = "TESTS_ALREADY_RUNNING";
+        public const string PackageResolveFailed = "PACKAGE_RESOLVE_FAILED";
+
+        // Builds.
+        public const string BuildTargetNotInstalled = "BUILD_TARGET_NOT_INSTALLED";
+        public const string BuildTargetNotActive = "BUILD_TARGET_NOT_ACTIVE";
     }
 }

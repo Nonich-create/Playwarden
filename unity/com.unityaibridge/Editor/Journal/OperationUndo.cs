@@ -113,6 +113,16 @@ namespace UnityAiBridge.Editor.Journal
                     "Wait for it with get_operation, or stop it with cancel_operation.");
             }
 
+            var earlier = IsEarlier(_journal, entry);
+            var mixed = earlier ? later.FirstOrDefault(o => o.HasSteps) : null;
+            if (mixed != null)
+            {
+                throw new ToolException(
+                    ToolErrorCodes.WrongEditorState,
+                    $"'{mixed.Entry.Tool}' has changed the same files later, and objects too, request {mixed.Entry.RequestId}. Nothing was undone.",
+                    "Undo that command first, then repeat undo_operation for this one.");
+            }
+
             var newestFirst = Enumerable.Reverse(later).Append(target).ToList();
             DemandAccess(newestFirst);
             RequireNoUnsavedPrefab(newestFirst);
@@ -127,7 +137,7 @@ namespace UnityAiBridge.Editor.Journal
             var (changedFiles, unrecorded, addedFiles) = _files.FindLaterChanges(newestFirst.Select(o => o.Entry.RequestId));
 
             // A command that has changed only files still has its place among the steps.
-            var from = entry.UndoGroup ?? later.Select(o => o.Entry.UndoGroup).FirstOrDefault(g => g != null);
+            var from = earlier ? null : entry.UndoGroup ?? later.Select(o => o.Entry.UndoGroup).FirstOrDefault(g => g != null);
             others = from == null ? new List<UndoStep>() : others.Where(s => s.Group > from && !SelectionStep.IsMatch(s.Name)).ToList();
             var mayHaveOthers = steps == null && from != null && Undo.GetCurrentGroup() > from + 1;
             if (!includeLater && (later.Count > 0 || others.Count > 0 || mayHaveOthers || changedFiles.Count > 0 || addedFiles.Count > 0 || unsaved.Count > 0))
@@ -156,16 +166,29 @@ namespace UnityAiBridge.Editor.Journal
             return report;
         }
 
+        private static bool IsEarlier(CommandJournal journal, JournalEntry entry)
+        {
+            return entry.EditorSessionId != journal.EditorSessionId;
+        }
+
         // The command and everything after it that is not undone, the oldest first. "others" gets the steps of the user
-        // and of other scripts.
+        // and of other scripts. For a command from before the last start of the editor, which has only files, only those count that have changed
+        // the same files, whenever it was.
         private static List<Operation> Collect(
             CommandJournal journal, FileBackupService files, string requestId, IReadOnlyList<UndoStep>? steps, out List<UndoStep> others)
         {
             var entries = journal.Entries;
-            var operations = entries.Skip(IndexOf(entries, requestId))
-                .Where(e => !e.Undone && e.EditorSessionId == journal.EditorSessionId)
+            var index = IndexOf(entries, requestId);
+            var earlier = IsEarlier(journal, entries[index]);
+            var operations = entries.Skip(index)
+                .Where(e => !e.Undone && (earlier || !IsEarlier(journal, e)))
                 .Select(e => new Operation(e, files.GetChanges(e.RequestId).Select(c => c.Path).ToList()))
                 .ToList();
+            if (earlier)
+            {
+                operations = operations.Where(o => o.Entry.RequestId == requestId || o.SharesFilesWith(operations[0])).ToList();
+            }
+
             others = Assign(steps, operations);
             return operations;
         }
@@ -254,7 +277,7 @@ namespace UnityAiBridge.Editor.Journal
                     "Give the requestId from the answer of the command.");
             }
 
-            if (entry.EditorSessionId != _journal.EditorSessionId)
+            if (IsEarlier(_journal, entry) && !CommandJournal.OutlivesTheEditor(entry))
             {
                 throw new ToolException(
                     ToolErrorCodes.WrongEditorState,

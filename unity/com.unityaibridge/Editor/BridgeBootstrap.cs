@@ -10,6 +10,7 @@ using UnityAiBridge.Editor.Journal;
 using UnityAiBridge.Editor.Registry;
 using UnityAiBridge.Editor.Security;
 using UnityAiBridge.Protocol;
+using UnityAiBridge.Sdk;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
@@ -63,6 +64,8 @@ namespace UnityAiBridge.Editor
             }
 
             _mayRun = true;
+            AgentSignals.IsStopped = () => AccessPolicy.Current.IsStopped;
+            AgentSignals.ShowNoticesWith(BridgeLog.Info);
             _signalTick = EditorStateTracker.FindSignalTick();
             if (_signalTick == null)
             {
