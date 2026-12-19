@@ -227,7 +227,8 @@ namespace UnityAiBridge.Editor.Tests
         {
             new GameObject("Host");
             ScriptTools.HasErrors = () => true;
-            var earlier = DateTime.UtcNow;
+            // The clock may stand still between two calls.
+            var earlier = DateTime.UtcNow.AddSeconds(-1);
             _busy = true;
             _bridge.Enqueue("waiting", "attach_script", JObject.FromObject(new { target = "/Host", script = NoClass }));
             _bridge.Update(3);
@@ -363,19 +364,30 @@ namespace UnityAiBridge.Editor.Tests
         }
 
         [Test]
-        public void Script_that_was_changed_after_the_last_compilation_starts_one_and_waits_for_it()
+        public void Script_that_unity_has_not_seen_yet_is_imported_and_compiled_and_the_call_waits_for_it()
         {
             var host = new GameObject("Host");
             // Every script that a test imports may reload the domain in the middle of a later test, so this is the only one.
-            var path = Folder + "/Waiting.cs";
+            // As an agent writes it with its own tools: Unity knows neither the file nor its folder. It may be a copy of an old one.
+            var path = Folder + "/New/Waiting.cs";
+            Directory.CreateDirectory(Full(Folder + "/New"));
             File.WriteAllText(Full(path), "using UnityEngine;\npublic class Waiting : MonoBehaviour { }\n");
-            AssetDatabase.ImportAsset(path);
+            File.SetLastWriteTimeUtc(Full(path), new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+            Assert.That(Guid(path), Is.Empty);
+
+            Fails("attach_script", new { target = "/Missing", script = path }, ToolErrorCodes.ObjectNotFound, "Missing");
+            _bridge.Policy.SetLevel(AccessLevel.ScriptWrite, false);
+            Fails("attach_script", new { target = "/Host", script = path }, ToolErrorCodes.AccessDenied, "ScriptWrite");
+            _bridge.Policy.SetLevel(AccessLevel.ScriptWrite, true);
+            Assert.That(File.Exists(Full(path) + ".meta"), Is.False, "A refused call has changed nothing.");
+            var answers = _bridge.Results.Count;
 
             _bridge.Enqueue("waiting", "attach_script", JObject.FromObject(new { target = "/Host", script = path }));
             _bridge.Update(3);
 
+            Assert.That(Guid(path), Is.Not.Empty);
             Assert.That(_requests, Is.EqualTo(1));
-            Assert.That(_bridge.Results, Is.Empty);
+            Assert.That(_bridge.Results.Count, Is.EqualTo(answers));
 
             _bridge.Reload();
             _bridge.Dispatcher.Cancel("waiting");

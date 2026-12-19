@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Newtonsoft.Json.Linq;
 using UnityAiBridge.Protocol;
@@ -13,7 +15,7 @@ namespace UnityAiBridge.Server.Connection;
 /// A command is sent at most once. Until it is sent, it waits for the editor; after that only its fate
 /// is asked for, because nothing else tells whether it was executed.
 /// </remarks>
-internal sealed class EditorConnection : IAsyncDisposable
+internal sealed partial class EditorConnection : IAsyncDisposable
 {
     private const int MaxUnansweredPings = 3;
 
@@ -77,14 +79,17 @@ internal sealed class EditorConnection : IAsyncDisposable
 
     /// <summary>Executes a tool in the editor. Failures also come as a result.</summary>
     /// <param name="progress">Called on the thread that reads messages, must not block.</param>
+    /// <param name="dryRun">The editor reverts what the tool does before it answers.</param>
+    /// <param name="timeout">The time limit that the editor gets; null for the usual one.</param>
     public async Task<ResultMessage> CallAsync(
-        string tool, JObject args, Action<ProgressMessage>? progress, CancellationToken cancellationToken)
+        string tool, JObject args, Action<ProgressMessage>? progress, CancellationToken cancellationToken, bool dryRun = false, TimeSpan? timeout = null)
     {
         var call = _pending.Add(tool, progress);
+        var limit = timeout ?? _options.CallTimeout;
         try
         {
-            await SendAsync(call, args, cancellationToken);
-            await call.Result.WaitAsync(_options.CallTimeout + _options.AnswerGrace, cancellationToken);
+            await SendAsync(call, args, dryRun, limit, cancellationToken);
+            await call.Result.WaitAsync(limit + _options.AnswerGrace, cancellationToken);
         }
         catch (BridgeException e)
         {
@@ -347,7 +352,7 @@ internal sealed class EditorConnection : IAsyncDisposable
         {
             _logger.LogWarning(
                 "Editor {InstanceId} has refused the connection: {Code} {Message}", instance.InstanceId, e.Error.Code, e.Error.Message);
-            return (false, e.Error);
+            return (false, ExplainMismatch(e.Error));
         }
         catch (Exception e) when (EditorLink.IsFailure(e))
         {
@@ -404,6 +409,25 @@ internal sealed class EditorConnection : IAsyncDisposable
             return (true, null);
         }
     }
+
+    // A package from before version 2 of the protocol names only the versions, not the side that has to be updated.
+    private static ErrorInfo ExplainMismatch(ErrorInfo refusal)
+    {
+        var version = OldEditorVersion().Match(refusal.Message);
+        return refusal.Code == ErrorCodes.ProtocolMismatch
+               && version.Success && int.Parse(version.Groups[1].Value, CultureInfo.InvariantCulture) < ProtocolConstants.Version
+            ? new ErrorInfo
+            {
+                Code = refusal.Code,
+                Message = refusal.Message,
+                Hint = "The Unity package com.unityaibridge in this project is older than the server: update the package. "
+                       + "The two are released together and must have the same version."
+            }
+            : refusal;
+    }
+
+    [GeneratedRegex("^The editor speaks version ([0-9]{1,6}) of the protocol")]
+    private static partial Regex OldEditorVersion();
 
     // ---- Messages of the editor ----
 
@@ -531,14 +555,15 @@ internal sealed class EditorConnection : IAsyncDisposable
 
     // ---- Commands ----
 
-    private async Task SendAsync(PendingCall call, JObject args, CancellationToken cancellationToken)
+    private async Task SendAsync(PendingCall call, JObject args, bool dryRun, TimeSpan timeout, CancellationToken cancellationToken)
     {
         var message = new CallMessage
         {
             RequestId = call.RequestId,
             Tool = call.Tool,
             Args = args,
-            TimeoutMs = (int)_options.CallTimeout.TotalMilliseconds
+            DryRun = dryRun,
+            TimeoutMs = (int)timeout.TotalMilliseconds
         };
         var deadline = DateTime.UtcNow + _options.ReconnectTimeout;
         var selection = GetSelection();

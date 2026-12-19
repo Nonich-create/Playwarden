@@ -77,11 +77,12 @@ namespace UnityAiBridge.Editor.Journal
         }
 
         /// <summary>Reverts what was recorded since the scope was opened.</summary>
+        /// <param name="all">Also groups with another name: nobody else could record anything, so the tool has opened them itself.</param>
         /// <returns>
         /// False when nothing was reverted: others have changed something in the meantime,
         /// and their changes would be reverted too.
         /// </returns>
-        public bool Rollback()
+        public bool Rollback(bool all = false)
         {
             if (_closed)
             {
@@ -90,7 +91,7 @@ namespace UnityAiBridge.Editor.Journal
 
             _closed = true;
             Undo.FlushUndoRecordObjects();
-            var foreign = HasForeignGroups;
+            var foreign = !all && HasForeignGroups;
             if (!foreign)
             {
                 Undo.RevertAllDownToGroup(Group);

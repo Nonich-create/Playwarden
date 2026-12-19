@@ -37,7 +37,7 @@ namespace UnityAiBridge.Tools
             + "get_game_screenshot shows that in the running game. All UIDocuments that share the PanelSettings are drawn together, as the player sees them; "
             + "other canvases and panels are not in the picture: the note names those that the player sees on the same display, with their sorting order. The background is plain grey where the UI draws nothing. A Canvas in World Space has no screen of its own and is refused. "
             + "validate_ui finds mistakes of uGUI that are easy to overlook in a picture.",
-            Category = "UI", Access = AccessLevel.ReadOnly, Modes = ToolModes.Edit, UsesUndo = false)]
+            Category = "UI", Access = AccessLevel.ReadOnly, Modes = ToolModes.Edit, UsesUndo = false, AllowInBatch = false)]
         public static ToolResult CaptureUi(
             ToolContext context,
             [ToolParam("Id or path of a Canvas, of an element below one (the whole topmost Canvas is drawn, and the element in it even if it is switched off), or of an object with a UIDocument (it is drawn even if it is switched off).")] string root,

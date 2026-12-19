@@ -40,5 +40,7 @@ namespace UnityAiBridge.Sdk
         public const string ClipReadOnly = "CLIP_READ_ONLY";
         public const string TmpResourcesMissing = "TMP_RESOURCES_MISSING";
         public const string UxmlInvalid = "UXML_INVALID";
+
+        public const string AgentStopped = "AGENT_STOPPED";
     }
 }

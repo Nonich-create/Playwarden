@@ -563,8 +563,7 @@ namespace UnityAiBridge.Tools
             }
 
             // Unity does not say that a save was refused: the objects just stay dirty.
-            var unsaved = Resources.FindObjectsOfTypeAll<Object>().Where(o => EditorUtility.IsPersistent(o) && EditorUtility.IsDirty(o) && CanBeSaved(o))
-                .Select(AssetDatabase.GetAssetPath).Where(assets.Contains).Distinct().ToList();
+            var unsaved = UnsavedAssets.Find(assets.Contains);
             if (unsaved.Count > 0)
             {
                 throw new ToolException(
@@ -573,13 +572,6 @@ namespace UnityAiBridge.Tools
                     + $"{(unsaved.Count > MaxListed ? $" and {unsaved.Count - MaxListed} more" : "")}. Going on would lose them, so nothing was changed.",
                     "Version control or a script of the project may have refused the save; the reason may be in the Unity console. Ask the user to save or to discard these changes.");
             }
-        }
-
-        // What an importer has made is never written into its file, so a change of it in the memory is nobody's work that could be kept.
-        private static bool CanBeSaved(Object target)
-        {
-            return target is AssetImporter || AssetDatabase.IsNativeAsset(target)
-                   || AssetDatabase.GetAssetPath(target).EndsWith(".prefab", StringComparison.OrdinalIgnoreCase);
         }
 
         private static Object Instantiate(Type type)

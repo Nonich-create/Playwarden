@@ -630,6 +630,26 @@ public sealed class MvpScenarioTests(EditorFixture editor, ITestOutputHelper out
         Assert.Null(answer["upToDate"]);
         Assert.Equal(0, (int)answer["errorCount"]!);
         Assert.True((bool?)(await Agent.DoAsync("recompile")).Data["upToDate"]);
+
+        // What a command does after the reload that it waits for is its work too, and the history tells it.
+        await Agent.DoAsync("e2e_new_scene");
+        await Agent.DoAsync("save_scene", new { path = EditorFixture.AssetPath("Walk.unity") });
+        var walker = EditorFixture.AssetPath("Walker.cs");
+        EditorFixture.WriteAsset(walker, "public class Walker : UnityEngine.MonoBehaviour { }\n");
+        domain = await DomainAsync();
+        // Unity has not seen the file yet: the tool imports it itself.
+        var attached = await Agent.DoAsync("attach_script", new { target = "/Main Camera", script = walker });
+        Assert.NotEqual(domain, await DomainAsync());
+        JToken? entry = null;
+        for (var i = 0; i < 30 && entry?["changedObjects"] == null; i++)
+        {
+            // Unity tells what has changed some frames after the answer.
+            await Task.Delay(100);
+            entry = (await Agent.DoAsync("get_operation_history", new { tool = "attach_script", limit = 1 })).Data["operations"]![0]!;
+        }
+
+        Assert.Equal(attached.RequestId, (string?)entry!["requestId"]);
+        Assert.Contains(entry["changedObjects"] ?? new JArray(), o => ((string)o["target"]!).Contains("Main Camera"));
     }
 
     [Fact]
@@ -826,6 +846,95 @@ public sealed class MvpScenarioTests(EditorFixture editor, ITestOutputHelper out
         var error = await Agent.RefuseAsync("TOOL_FAILED", "e2e_cancelled_forest");
         Assert.Contains("cancelled, begun: True", (string?)error["message"]);
         Assert.DoesNotContain("Forest", await Agent.NamesAsync());
+    }
+
+    [Fact]
+    public async Task Csharp_is_refused_while_its_level_is_off_and_returns_a_value_when_the_user_turns_it_on()
+    {
+        // The level is off by default. Only the test tool turns it on, as the user does in Preferences: no tool of the bridge can.
+        await Agent.DoAsync("e2e_set_access", new { level = "CodeExecution", enabled = false });
+        var refusal = await Agent.RefuseAsync("ACCESS_DENIED", "execute_csharp", new { code = "return 6 * 7;" });
+        Assert.Contains("CodeExecution", (string?)refusal["message"]);
+        Assert.Contains("Preferences > AI Bridge > CodeExecution", (string?)refusal["hint"]);
+
+        await Agent.DoAsync("e2e_set_access", new { level = "CodeExecution", enabled = true });
+        try
+        {
+            var answer = (await Agent.DoAsync("execute_csharp", new { code = "return 6 * 7;" })).Data;
+            Assert.Equal(42, (int)answer["result"]!);
+
+            // An error in the code is reported with the line of the code, and nothing runs.
+            var failed = await Agent.CallAsync("execute_csharp", new { code = "var x = 1;\nreturn x + y;" });
+            Assert.True(failed.IsError);
+            Assert.Equal("COMPILATION_FAILED", (string?)failed.Data["code"]);
+            Assert.Equal(2, (int)failed.Details!["diagnostics"]![0]!["line"]!);
+        }
+        finally
+        {
+            await Agent.DoAsync("e2e_restore_access");
+        }
+
+        await Agent.RefuseAsync("ACCESS_DENIED", "execute_csharp", new { code = "return 1;" });
+    }
+
+    [Fact]
+    public async Task Batch_of_ten_objects_uses_a_result_of_a_step_and_is_undone_by_one_call()
+    {
+        await Agent.DoAsync("e2e_new_scene");
+        var steps = new List<object> { new { tool = "create_game_object", args = new { name = "BatchRoot" } } };
+        steps.AddRange(Enumerable.Range(1, 9).Select(i => (object)new
+        {
+            tool = "create_game_object",
+            args = new { name = $"Part{i}", parent = "$steps[0].id" }
+        }));
+
+        var batch = await Agent.DoAsync("execute_batch", new { steps });
+
+        Assert.False((bool?)batch.Data["rolledBack"] ?? false);
+        var answers = batch.Data["steps"]!.ToList();
+        Assert.Equal(10, answers.Count);
+        Assert.All(answers, s => Assert.True((bool)s["ok"]!, s.ToString()));
+        // The parent was found through the reference.
+        Assert.Equal("/BatchRoot/Part9", (string?)answers[9]["data"]!["path"]);
+        Assert.Contains("BatchRoot", await Agent.NamesAsync());
+
+        var undone = (await Agent.DoAsync("undo_operation", new { requestId = batch.RequestId })).Data;
+
+        Assert.Single(undone["undone"]!);
+        Assert.Equal(["Main Camera", "Directional Light"], await Agent.NamesAsync());
+    }
+
+    [Fact]
+    public async Task Checkpoint_brings_back_a_changed_file_and_removes_a_new_one()
+    {
+        var scene = EditorFixture.AssetPath("Checkpoint.unity");
+        var kept = EditorFixture.AssetPath("Checkpoint/Kept.txt");
+        var added = EditorFixture.AssetPath("Checkpoint/Added.txt");
+        await Agent.DoAsync("e2e_new_scene");
+        await Agent.DoAsync("save_scene", new { path = scene });
+        EditorFixture.WriteAsset(kept, "before");
+        Assert.True((bool)(await Agent.DoAsync("recompile")).Data["succeeded"]!);
+        // Restoring needs the level Administrative, which is off by default.
+        await Agent.DoAsync("e2e_set_access", new { level = "Administrative", enabled = true });
+        try
+        {
+            var created = (await Agent.DoAsync("create_checkpoint", new { name = "E2E before the change" })).Data;
+            var id = (string)created["checkpoint"]!["id"]!;
+            Assert.Contains(id, (await Agent.DoAsync("list_checkpoints")).Data["checkpoints"]!.Select(c => (string)c["id"]!));
+            EditorFixture.WriteAsset(kept, "after");
+            EditorFixture.WriteAsset(added, "new");
+
+            var restored = await Agent.DoAsync("restore_checkpoint", new { id });
+
+            Assert.Equal("before", await File.ReadAllTextAsync(EditorFixture.FullPath(kept)));
+            Assert.False(File.Exists(EditorFixture.FullPath(added)), restored.Data.ToString());
+            // The scene that was open is open again.
+            Assert.Equal(["Main Camera", "Directional Light"], await Agent.NamesAsync());
+        }
+        finally
+        {
+            await Agent.DoAsync("e2e_restore_access");
+        }
     }
 
     private static double DistanceTo(JToken tree, double x, double z)

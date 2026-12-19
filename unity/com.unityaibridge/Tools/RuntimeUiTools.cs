@@ -125,7 +125,7 @@ namespace UnityAiBridge.Tools
             + "and the error names what covers it. Refused with INPUT_BACKEND_UNSUPPORTED when the scene has no EventSystem, or its input module "
             + "is not InputSystemUIInputModule: the error names the module. Take the target from list_interactive_ui. "
             + "Refused while the game is paused or another input scenario is played.",
-            Category = Category, Modes = ToolModes.Play, UsesUndo = false)]
+            Category = Category, Modes = ToolModes.Play, UsesUndo = false, AllowInBatch = false)]
         public static ToolResult ClickUi(
             ToolContext context,
             [ToolParam("The path of an element from list_interactive_ui; for uGUI also the id of the object.")] string target,

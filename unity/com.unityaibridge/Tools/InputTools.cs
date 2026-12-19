@@ -224,7 +224,7 @@ namespace UnityAiBridge.Tools
             + "A step that cannot be played stops the scenario: completed is false then, and the steps before it were played. "
             + "Refused while the game is paused or another scenario is played. Works only for code that reads the Input System package: "
             + "the old UnityEngine.Input and OnMouseDown do not see this input. A click lands on what lies on top at that point, also when that is not the target.",
-            Category = "Play", Modes = ToolModes.Play, UsesUndo = false)]
+            Category = "Play", Modes = ToolModes.Play, UsesUndo = false, AllowInBatch = false)]
         public static ToolResult SimulateInput(
             ToolContext context,
             [ToolParam("From 1 to 100 steps, together up to 5 minutes. A character of a text and a notch of the wheel take a frame each.")] InputStep[] steps,

@@ -36,7 +36,8 @@ namespace UnityAiBridge.Protocol
         public string Token { get; set; } = "";
 
         /// <summary>
-        /// <see cref="EditorState.Ready"/> when the port is open, <see cref="EditorState.Reloading"/> when it is not.
+        /// <see cref="EditorState.Ready"/> when the port is open, <see cref="EditorState.Reloading"/> when it is not,
+        /// <see cref="EditorState.Stopped"/> when the port is open and the user has stopped the agents.
         /// Later states are not written here, the editor sends them to connected clients.
         /// </summary>
         [JsonProperty(Required = Required.Always)]

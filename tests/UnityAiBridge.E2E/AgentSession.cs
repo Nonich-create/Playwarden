@@ -7,8 +7,9 @@ namespace UnityAiBridge.E2E;
 
 /// <summary>What an agent sees after a call.</summary>
 /// <param name="Data">The data of the tool, or the description of the error.</param>
+/// <param name="Details">The block after the description of an error: the data that the tool has sent with it. Null when there is none.</param>
 /// <param name="About">The last block: request id and Play Mode. Null when the tool changes nothing.</param>
-public sealed record Answer(bool IsError, JObject Data, JObject? About, byte[]? Image)
+public sealed record Answer(bool IsError, JObject Data, JObject? Details, JObject? About, byte[]? Image)
 {
     public string RequestId => (string?)About?["requestId"] ?? throw new InvalidOperationException($"No request id: {Data}");
 }
@@ -31,9 +32,11 @@ public sealed class AgentSession(McpClient client) : IAsyncDisposable
         var texts = result.Content.OfType<TextContentBlock>().Select(b => JObject.Parse(b.Text)).ToList();
         // A tool without data answers with the last block only.
         var about = texts.LastOrDefault(t => t["requestId"] != null && t["playMode"] != null);
+        var blocks = texts.Where(t => t != about).ToList();
         return new Answer(
             result.IsError == true,
-            texts.FirstOrDefault(t => t != about) ?? [],
+            blocks.FirstOrDefault() ?? [],
+            result.IsError == true ? blocks.ElementAtOrDefault(1) : null,
             about,
             result.Content.OfType<ImageContentBlock>().FirstOrDefault()?.DecodedData.ToArray());
     }

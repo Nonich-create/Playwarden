@@ -143,7 +143,7 @@ namespace UnityAiBridge.Tools.UGui
             "import_tmp_resources",
             "Adds the resources of TextMesh Pro (settings, default font, shaders; about 45 files in Assets/TextMesh Pro) to the project and waits until they work. "
             + "Needed once per project, when a tool fails with TMP_RESOURCES_MISSING. Does nothing when they are there.",
-            Category = Category, Access = AccessLevel.AssetWrite, Modes = ToolModes.Edit, UsesUndo = false)]
+            Category = Category, Access = AccessLevel.AssetWrite, Modes = ToolModes.Edit, UsesUndo = false, AllowInBatch = false)]
         public static ToolResult ImportTmpResources(ToolContext context)
         {
             if (TmpResources.Settings() is { } present)

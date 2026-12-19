@@ -161,6 +161,12 @@ internal sealed class ServerTools
         }
 
         var connected = status.State is not (EditorState.Disconnected or EditorState.Connecting or EditorState.Reloading);
+        if (status.State == EditorState.Stopped)
+        {
+            result["agentsStopped"] = "The user has stopped the agents with Emergency Stop in the editor: every command is refused with "
+                                      + $"{ErrorCodes.AgentStopped} until the user presses Start in Window > Unity AI Bridge. Tell the user and wait; repeating a command does not help.";
+        }
+
         if (connected)
         {
             result["mainThreadLagMs"] = status.MainThreadLagMs;

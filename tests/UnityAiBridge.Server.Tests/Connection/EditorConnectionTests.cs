@@ -305,6 +305,20 @@ public sealed class EditorConnectionTests : IAsyncLifetime
         await WaitForAsync(() => connection.Status.State == EditorState.Ready);
     }
 
+    [Theory]
+    [InlineData("The editor speaks version 1 of the protocol, the client speaks version 2.", "older than the server: update the package")]
+    [InlineData("The editor speaks version 999 of the protocol, the client speaks version 2.", "hint of the editor")]
+    public async Task Package_that_is_too_old_to_say_so_is_named_as_the_one_to_update(string message, string hint)
+    {
+        _editor.Refusal = new ErrorInfo { Code = ErrorCodes.ProtocolMismatch, Message = message, Hint = "hint of the editor" };
+
+        var result = await Connect().CallAsync("t", [], null, default).WaitAsync(Limit);
+
+        Assert.Equal(ErrorCodes.ProtocolMismatch, result.Error!.Code);
+        Assert.Equal(message, result.Error.Message);
+        Assert.Contains(hint, result.Error.Hint);
+    }
+
     [Fact]
     public async Task Refusal_that_may_pass_is_tried_again_with_growing_pauses()
     {

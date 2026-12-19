@@ -20,6 +20,30 @@ namespace UnityAiBridge.Editor.Tests.Dispatching
             Assert.That(EditorStateTracker.Choose(building, compiling, executing, playing), Is.EqualTo(expected));
         }
 
+        [TestCase(true, true, true, true)]
+        [TestCase(false, false, false, false)]
+        public void Stopped_agents_are_told_so_whatever_else_the_editor_does(bool building, bool compiling, bool executing, bool playing)
+        {
+            Assert.That(EditorStateTracker.Choose(building, compiling, executing, playing, true), Is.EqualTo(EditorState.Stopped));
+        }
+
+        [Test]
+        public void Stop_and_the_end_of_it_are_reported_as_states_and_a_reload_still_wins()
+        {
+            var tracker = new EditorStateTracker(null);
+            var changes = new List<EditorState>();
+            tracker.Changed += changes.Add;
+
+            tracker.SetStopped(true);
+            tracker.SetExecuting(true);
+            tracker.SetStopped(false);
+            tracker.SetStopped(true);
+            tracker.Finish(EditorState.Reloading);
+            tracker.SetStopped(false);
+
+            Assert.That(changes, Is.EqualTo(new[] { EditorState.Stopped, EditorState.Executing, EditorState.Stopped, EditorState.Reloading }));
+        }
+
         [Test]
         public void Changes_are_reported_once_and_the_last_state_stays()
         {

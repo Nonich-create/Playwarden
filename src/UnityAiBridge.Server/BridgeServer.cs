@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using UnityAiBridge.Protocol;
+using UnityAiBridge.Server.CodeExecution;
 using UnityAiBridge.Server.Connection;
 using UnityAiBridge.Server.Mcp;
 
@@ -81,6 +82,8 @@ internal sealed class BridgeServer
         {
             Options.ToolCollection!.Add(tool);
         }
+
+        Options.ToolCollection!.Add(new CodeTool(connection, new ScriptCompiler(), _log.CreateLogger<CodeTool>()).Create());
 
         var catalog = new ToolCatalog(
             Options.ToolCollection!, connection, _settings.ManifestDirectory, _log.CreateLogger<ToolCatalog>());

@@ -85,7 +85,7 @@ namespace UnityAiBridge.Tools
             + "(Screen Space - Overlay). Also works in a paused game and shows what is on its screen at the moment. "
             + "Gives the frame and the time of the game. If the Game window is not open, the picture is from the main camera without "
             + "that UI, and 'note' says so.",
-            Category = Category, Access = AccessLevel.ReadOnly, Modes = ToolModes.Play, UsesUndo = false)]
+            Category = Category, Access = AccessLevel.ReadOnly, Modes = ToolModes.Play, UsesUndo = false, AllowInBatch = false)]
         public static ToolResult GetGameScreenshot(
             ToolContext context,
             [ToolParam("The longer side of the picture in pixels, from 64 to 2048.")] int maxSize = 1024)
@@ -120,7 +120,7 @@ namespace UnityAiBridge.Tools
             + "each with its number, the frame and the seconds of the game on it. Use it to see movement: a tile that falls, "
             + "an animation, the answer of the game to a click. The game runs meanwhile. Refused in a paused game, "
             + "where nothing moves: use step_frames and get_game_screenshot there.",
-            Category = Category, Access = AccessLevel.ReadOnly, Modes = ToolModes.Play, UsesUndo = false)]
+            Category = Category, Access = AccessLevel.ReadOnly, Modes = ToolModes.Play, UsesUndo = false, AllowInBatch = false)]
         public static ToolResult CaptureSequence(
             ToolContext context,
             [ToolParam("How many frames to take, from 1 to 9.")] int count = 4,

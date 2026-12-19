@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using Newtonsoft.Json;
 using UnityAiBridge.Sdk;
@@ -78,7 +79,11 @@ namespace UnityAiBridge.Editor.Journal
         private const string AsideExtension = ".current";
         private const string ReplacedExtension = ".replaced";
 
-        private static readonly string[] Roots = { "Assets", "Packages", "ProjectSettings" };
+        /// <summary>The folders whose files belong to the project.</summary>
+        internal static readonly string[] Roots = { "Assets", "Packages", "ProjectSettings" };
+
+        // What Place makes out of Path.GetRandomFileName.
+        private static readonly Regex StagedName = new Regex(@"^\.[a-z0-9]{8}\.[a-z0-9]{3}\.tmp$", RegexOptions.CultureInvariant);
 
         private readonly string _projectRoot;
         private readonly string _directory;
@@ -131,6 +136,38 @@ namespace UnityAiBridge.Editor.Journal
                     return TryGetState(full) != (change.Existed ? change.Hash : FileChange.Absent)
                            || (change.HasMeta && TryGetState(full + MetaExtension) != change.MetaHash);
                 });
+            }
+        }
+
+        /// <summary>
+        /// What the command has done to the files and folders that it reported, judged by what they are now. Whatever is as it was
+        /// before the command is left out: a copy is made before a change, and the change may not have happened.
+        /// </summary>
+        /// <returns>
+        /// The path relative to the project, what became of it (<c>created</c>, <c>changed</c> or <c>deleted</c>), and whether it is a folder.
+        /// The files that Unity creates by itself, the .meta files, are not among them.
+        /// </returns>
+        /// <exception cref="IOException">The list cannot be read.</exception>
+        public IReadOnlyList<(string Path, string Change, bool IsFolder)> DescribeChanges(string requestId)
+        {
+            lock (_gate)
+            {
+                var result = new List<(string Path, string Change, bool IsFolder)>();
+                foreach (var change in ReadManifest(requestId))
+                {
+                    var now = TryGetState(FullPath(change.Path));
+                    var before = change.Existed ? change.Hash : FileChange.Absent;
+                    if (now == null || now == before)
+                    {
+                        continue;
+                    }
+
+                    var folder = now == FileChange.Folder || (now == FileChange.Absent && change.WasFolder);
+                    var kind = !change.Existed ? "created" : now == FileChange.Absent ? "deleted" : "changed";
+                    result.Add((change.Path, kind, folder));
+                }
+
+                return result;
             }
         }
 
@@ -801,11 +838,21 @@ namespace UnityAiBridge.Editor.Journal
             return null;
         }
 
-        // The target is either as it was or complete, also when the disk is full. An equal file is not touched at all:
-        // a new time of writing is enough for Unity to ask about an open scene.
-        private static void Place(string copy, string target)
+        /// <summary>A copy on its way to its place, see <see cref="Place"/>. One that is left there was cut off by a crash.</summary>
+        internal static bool IsStaged(string name)
         {
-            if (SameContent(copy, target))
+            return StagedName.IsMatch(name);
+        }
+
+        /// <summary>
+        /// Writes the copy over the target. The target is either as it was or complete, also when the disk is full. An equal file is not
+        /// touched at all: a new time of writing is enough for Unity to ask about an open scene.
+        /// </summary>
+        /// <param name="hash">What the copy must contain, see <see cref="HashOf"/>; null when it is not known.</param>
+        /// <exception cref="IOException">The target is as it was.</exception>
+        internal static void Place(string copy, string target, string? hash = null)
+        {
+            if (hash == null && SameContent(copy, target))
             {
                 return;
             }
@@ -817,6 +864,11 @@ namespace UnityAiBridge.Editor.Journal
             try
             {
                 File.Copy(copy, staged);
+                if (hash != null && HashOf(staged) != hash)
+                {
+                    throw new IOException("its copy in the store is damaged");
+                }
+
                 for (var attempt = 1; ; attempt++)
                 {
                     try
@@ -867,7 +919,8 @@ namespace UnityAiBridge.Editor.Journal
             }
         }
 
-        private static string HashOf(string path)
+        /// <summary>SHA-256 of the content.</summary>
+        internal static string HashOf(string path)
         {
             using (var sha = SHA256.Create())
             using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))

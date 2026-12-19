@@ -56,13 +56,16 @@ namespace UnityAiBridge.Editor.Journal
 
         private readonly CommandJournal _journal;
         private readonly FileBackupService _files;
-        private readonly AccessPolicy _policy;
+        private readonly AccessPolicy? _policy;
         private readonly Func<IReadOnlyList<UndoStep>?> _readSteps;
 
-        /// <param name="policy">Files are restored only when the user still allows the commands that have changed them.</param>
+        /// <param name="policy">
+        /// For an agent: files are restored only when the user still allows the commands that have changed them. Null for the user, whom the levels
+        /// do not limit.
+        /// </param>
         /// <param name="readSteps">Reads the Undo stack; by default <see cref="UndoStack.Read"/>.</param>
         public OperationUndo(
-            CommandJournal journal, FileBackupService files, AccessPolicy policy, Func<IReadOnlyList<UndoStep>?>? readSteps = null)
+            CommandJournal journal, FileBackupService files, AccessPolicy? policy, Func<IReadOnlyList<UndoStep>?>? readSteps = null)
         {
             _journal = journal;
             _files = files;
@@ -167,9 +170,13 @@ namespace UnityAiBridge.Editor.Journal
             return operations;
         }
 
-        // The undo writes the same files as the commands, so it needs the same permission.
+        // The undo writes the same files as the commands, so an agent needs the same permission.
         private void DemandAccess(IEnumerable<Operation> operations)
         {
+            if (_policy == null)
+            {
+                return;
+            }
             foreach (var operation in operations.Where(o => o.HasFiles))
             {
                 var entry = operation.Entry;
@@ -267,9 +274,17 @@ namespace UnityAiBridge.Editor.Journal
             {
                 throw new ToolException(
                     ToolErrorCodes.InvalidArguments,
-                    entry.Undone
-                        ? $"'{entry.Tool}' is already undone."
+                    entry.DryRun == true ? $"There is nothing to undo: '{entry.Tool}' was a dry run, and what it did was reverted at once."
+                        : entry.Undone ? $"'{entry.Tool}' is already undone."
                         : $"'{entry.Tool}' failed, and what it had changed was reverted at once.");
+            }
+
+            if (_journal.IsBehindRestore(entry))
+            {
+                throw new ToolException(
+                    ToolErrorCodes.InvalidArguments,
+                    $"'{entry.Tool}' cannot be undone: a checkpoint was restored after it or by it, and the files of the project were replaced as a whole.",
+                    "list_checkpoints shows the states that can be restored, also the one from right before that restore.");
             }
 
             if (!_journal.CanUndo(entry))

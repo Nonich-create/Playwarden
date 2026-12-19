@@ -11,13 +11,14 @@ using Newtonsoft.Json.Linq;
 using UnityAiBridge.Protocol;
 using UnityAiBridge.Server.Connection;
 using UnityAiBridge.Server.Mcp;
+using UnityAiBridge.Server.Tests.CodeExecution;
 
 namespace UnityAiBridge.Server.Tests.Mcp;
 
 /// <summary>The whole server between a real MCP client and a fake editor.</summary>
 public sealed class BridgeServerTests : IAsyncLifetime
 {
-    private static readonly string[] OwnTools = ["cancel_operation", "get_editor_status", "get_operation", "select_unity_instance"];
+    private static readonly string[] OwnTools = ["cancel_operation", "execute_csharp", "get_editor_status", "get_operation", "select_unity_instance"];
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
 
     private readonly TestDirectory _directory = new();
@@ -153,6 +154,25 @@ public sealed class BridgeServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Status_tells_agents_that_the_user_has_stopped_them_and_how_it_ends()
+    {
+        var client = await StartConnectedAsync(FakeEditor.Tool("t"));
+        Assert.Null((await StatusAsync(client))["agentsStopped"]);
+
+        _editor.State = EditorState.Stopped;
+        _editor.Send(new EventMessage { Type = EventTypes.StateChanged, State = EditorState.Stopped });
+        await WaitForAsync(async () => (string?)(await StatusAsync(client))["state"] == "Stopped");
+        var stopped = (string?)(await StatusAsync(client))["agentsStopped"];
+
+        Assert.Contains("AGENT_STOPPED", stopped);
+        Assert.Contains("Window > Unity AI Bridge", stopped);
+
+        _editor.State = EditorState.Ready;
+        _editor.Send(new EventMessage { Type = EventTypes.StateChanged, State = EditorState.Ready });
+        await WaitForAsync(async () => (await StatusAsync(client))["agentsStopped"] == null);
+    }
+
+    [Fact]
     public async Task Tools_of_the_editor_have_schemas_and_hints()
     {
         var client = await StartConnectedAsync(
@@ -279,6 +299,40 @@ public sealed class BridgeServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Dry_run_is_offered_by_the_tools_that_support_it_and_is_a_field_of_the_command()
+    {
+        var supports = FakeEditor.Tool("supports", "SceneWrite", false, "name");
+        supports.SupportsDryRun = true;
+        // A tool that knows nothing of it keeps an argument of that name.
+        var client = await StartConnectedAsync(supports, FakeEditor.Tool("other"));
+        _editor.OnCall = c => FakeEditor.Ok(c.RequestId);
+
+        var tools = (await client.ListToolsAsync()).ToDictionary(t => t.Name, t => t.ProtocolTool.InputSchema.GetProperty("properties"));
+        Assert.Equal("boolean", tools["supports"].GetProperty("dryRun").GetProperty("type").GetString());
+        Assert.True(tools["supports"].TryGetProperty("name", out _));
+        Assert.False(tools["other"].TryGetProperty("dryRun", out _));
+
+        foreach (var value in new object?[] { true, false, null })
+        {
+            Assert.NotEqual(true, (await CallAsync("supports", value)).IsError);
+        }
+
+        await CallAsync("other", true);
+        var refused = await CallAsync("supports", "yes");
+
+        Assert.True(refused.IsError);
+        Assert.Contains("'dryRun' must be true or false", Text(refused));
+        Assert.Equal(
+            [("supports", true, "{}"), ("supports", false, "{}"), ("supports", false, "{}"), ("other", false, """{"dryRun":true}""")],
+            _editor.Received<CallMessage>().Select(c => (c.Tool, c.DryRun, c.Args.ToString(Newtonsoft.Json.Formatting.None))));
+
+        async Task<CallToolResult> CallAsync(string tool, object? dryRun)
+        {
+            return await client.CallToolAsync(tool, new Dictionary<string, object?> { ["dryRun"] = dryRun }).AsTask().WaitAsync(Limit);
+        }
+    }
+
+    [Fact]
     public async Task Progress_reaches_the_client()
     {
         var client = await StartConnectedAsync(FakeEditor.Tool("t"));
@@ -386,6 +440,166 @@ public sealed class BridgeServerTests : IAsyncLifetime
             return await client.CallToolAsync("select_unity_instance", new Dictionary<string, object?> { ["instanceId"] = id })
                 .AsTask().WaitAsync(Limit);
         }
+    }
+
+    [Fact]
+    public async Task Code_is_compiled_by_the_server_and_run_by_the_editor()
+    {
+        AnswerReferences();
+        var client = await StartConnectedAsync(FakeEditor.Tool("t"));
+
+        var tool = (await client.ListToolsAsync()).Single(t => t.Name == "execute_csharp").ProtocolTool;
+        Assert.Equal((false, true, true), (tool.Annotations!.ReadOnlyHint, tool.Annotations.DestructiveHint, tool.Annotations.OpenWorldHint));
+        Assert.Equal(["code"], tool.InputSchema.GetProperty("required").EnumerateArray().Select(e => e.GetString()));
+
+        var first = await ExecuteAsync(client, "return 1;", 5000);
+        var second = await ExecuteAsync(client, "return 2;");
+
+        Assert.NotEqual(true, first.IsError);
+        Assert.Equal("""{"result":1}""", Text(first));
+        Assert.Equal("execute_csharp", (string?)JObject.Parse(Assert.IsType<TextContentBlock>(first.Content[1]).Text)["tool"]);
+        Assert.NotEqual(true, second.IsError);
+        var calls = _editor.Received<CallMessage>();
+        Assert.Equal(["get_compile_references", "run_compiled_code", "get_compile_references", "run_compiled_code"], calls.Select(c => c.Tool));
+        Assert.Null(calls[0].Args["known"]);
+        Assert.Equal("d1:1", (string?)calls[2].Args["known"]);
+        Assert.Equal((5000, 60000), (calls[1].TimeoutMs, calls[3].TimeoutMs));
+        Assert.Equal(("return 1;", "d1:1"), ((string?)calls[1].Args["source"], (string?)calls[1].Args["version"]));
+        Assert.Equal([0x4D, 0x5A], Convert.FromBase64String((string)calls[1].Args["assemblyBase64"]!)[..2]);
+    }
+
+    [Fact]
+    public async Task Code_is_not_compiled_while_the_editor_refuses_it()
+    {
+        _editor.OnCall = c => new ResultMessage
+        {
+            RequestId = c.RequestId,
+            Error = new ErrorInfo { Code = ErrorCodes.AccessDenied, Message = "turned off", Hint = "h" }
+        };
+        var client = await StartConnectedAsync(FakeEditor.Tool("t"));
+
+        var refused = await ExecuteAsync(client, "this is not even C#");
+
+        Assert.True(refused.IsError);
+        Assert.Equal("""{"code":"ACCESS_DENIED","message":"turned off","hint":"h"}""", Text(refused));
+        Assert.Equal("get_compile_references", Assert.Single(_editor.Received<CallMessage>()).Tool);
+    }
+
+    [Fact]
+    public async Task Compile_errors_are_listed_and_nothing_is_run()
+    {
+        AnswerReferences();
+        var client = await StartConnectedAsync(FakeEditor.Tool("t"));
+
+        var one = await ExecuteAsync(client, "var a = 1;\nreturn Missing;");
+        var many = await ExecuteAsync(client, string.Concat(Enumerable.Range(0, 25).Select(i => $"Missing{i}();\n")));
+
+        Assert.True(one.IsError);
+        Assert.Equal(ErrorCodes.CompilationFailed, (string?)JObject.Parse(Text(one))["code"]);
+        Assert.Contains("1 error. It was not run", Text(one));
+        var error = Assert.Single(JObject.Parse(Assert.IsType<TextContentBlock>(one.Content[1]).Text)["diagnostics"]!);
+        Assert.Equal((2, 8), ((int)error["line"]!, (int)error["column"]!));
+        Assert.StartsWith("CS0103: ", (string?)error["message"]);
+        var data = JObject.Parse(Assert.IsType<TextContentBlock>(many.Content[1]).Text);
+        Assert.Equal((20, 5), (data["diagnostics"]!.Count(), (int)data["notShown"]!));
+        Assert.DoesNotContain(_editor.Received<CallMessage>(), c => c.Tool == "run_compiled_code");
+    }
+
+    [Fact]
+    public async Task References_of_a_new_domain_replace_the_old_ones()
+    {
+        AnswerReferences();
+        var client = await StartConnectedAsync(FakeEditor.Tool("t"));
+        await ExecuteAsync(client, "return 1;");
+
+        AnswerReferences("d2:1", "public static class Added { }");
+        var answer = await ExecuteAsync(client, "return nameof(Added);");
+
+        Assert.NotEqual(true, answer.IsError);
+        Assert.Equal("d2:1", (string?)_editor.Received<CallMessage>()[^1].Args["version"]);
+    }
+
+    [Theory]
+    [InlineData("", null, "'code' must have")]
+    [InlineData("  ", null, "'code' must have")]
+    [InlineData("return 1;", 999, "'timeoutMs' must be")]
+    [InlineData("return 1;", 600001, "'timeoutMs' must be")]
+    public async Task Wrong_arguments_of_code_do_not_reach_the_editor(string code, int? timeoutMs, string message)
+    {
+        var client = await StartConnectedAsync(FakeEditor.Tool("t"));
+
+        var refused = await ExecuteAsync(client, code, timeoutMs);
+        var tooLong = await ExecuteAsync(client, new string(' ', 50_000) + ";");
+
+        Assert.True(refused.IsError);
+        Assert.Contains(message, Text(refused));
+        Assert.Contains("got 50001", Text(tooLong));
+        Assert.Empty(_editor.Received<CallMessage>());
+    }
+
+    [Fact]
+    public async Task Code_that_does_not_end_is_explained_and_an_editor_that_does_not_answer_before_it_too()
+    {
+        var unknown = new ErrorInfo { Code = ErrorCodes.OutcomeUnknown, Message = "still running", Hint = "ask get_operation." };
+        AnswerReferences(run: c => new ResultMessage { RequestId = c.RequestId, Error = unknown });
+        var client = await StartConnectedAsync(FakeEditor.Tool("t"));
+
+        var endless = JObject.Parse(Text(await ExecuteAsync(client, "while (true) { }")));
+        _editor.OnCall = c => new ResultMessage { RequestId = c.RequestId, Error = unknown };
+        var busy = JObject.Parse(Text(await ExecuteAsync(client, "return 1;")));
+
+        Assert.Equal(ErrorCodes.OutcomeUnknown, (string?)endless["code"]);
+        Assert.Contains("ask get_operation. get_editor_status tells", (string?)endless["hint"]);
+        Assert.Contains("only the user can end it", (string?)endless["hint"]);
+        Assert.NotNull(endless["requestId"]);
+        // The code was not sent, so there is nothing to ask for.
+        Assert.Equal(ErrorCodes.Timeout, (string?)busy["code"]);
+        Assert.Contains("The code was not run", (string?)busy["message"]);
+        Assert.Null(busy["requestId"]);
+    }
+
+    [Fact]
+    public async Task Parts_of_the_editor_are_no_tools_for_agents()
+    {
+        var client = await StartConnectedAsync(FakeEditor.Tool("t"));
+
+        foreach (var part in new[] { "get_compile_references", "run_compiled_code" })
+        {
+            Assert.DoesNotContain(part, await ToolNamesAsync(client));
+            await Assert.ThrowsAsync<McpProtocolException>(() => client.CallToolAsync(part).AsTask().WaitAsync(Limit));
+        }
+
+        Assert.Empty(_editor.Received<CallMessage>());
+    }
+
+    // An editor that allows code: it gives its assemblies and returns 1 from every script.
+    private void AnswerReferences(string version = "d1:1", string more = "", Func<CallMessage, ResultMessage>? run = null)
+    {
+        var references = UnityStub.Create(_directory.Sub("stub"), more, version);
+        _editor.OnCall = c => c.Tool switch
+        {
+            "get_compile_references" when (string?)c.Args["known"] == version => FakeEditor.Ok(c.RequestId, new JObject { ["version"] = version }),
+            "get_compile_references" => FakeEditor.Ok(c.RequestId, new JObject
+            {
+                ["version"] = version,
+                ["languageVersion"] = references.LanguageVersion,
+                ["files"] = new JArray(references.Files),
+                ["defines"] = new JArray(references.Defines)
+            }),
+            _ => run?.Invoke(c) ?? FakeEditor.Ok(c.RequestId, new JObject { ["result"] = 1 })
+        };
+    }
+
+    private static async Task<CallToolResult> ExecuteAsync(McpClient client, string code, int? timeoutMs = null)
+    {
+        var arguments = new Dictionary<string, object?> { ["code"] = code };
+        if (timeoutMs != null)
+        {
+            arguments["timeoutMs"] = timeoutMs;
+        }
+
+        // The first compilation in a process is slow.
+        return await client.CallToolAsync("execute_csharp", arguments).AsTask().WaitAsync(Limit * 3);
     }
 
     private static async Task SubscribeAsync(McpClient client)

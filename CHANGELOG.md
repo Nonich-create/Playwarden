@@ -4,6 +4,25 @@
 
 ## [Не выпущено]
 
+### Добавлено (контроль изменений)
+- Контроль изменений (план `docs/plans/20261217-04-change-control.md`, [docs/undo-and-checkpoints.md](docs/undo-and-checkpoints.md)):
+  - история с описанием изменений: `get_operation_history` (объекты и файлы каждой команды, `mayHaveChangedMore`), `get_changes_since` (что изменилось
+    с прошлой проверки, источник `agent` или `user`);
+  - контрольные точки: `create_checkpoint`, `list_checkpoints`, `restore_checkpoint`, `delete_checkpoint` (копия `Assets`, `Packages`, `ProjectSettings`;
+    20 точек, первая точка запуска не вытесняется; перед восстановлением — автоматическая точка);
+  - `execute_batch`: до 50 шагов одной командой с одной отменой, ссылки `$steps[0].id`, откат при ошибке, `dryRun`; пробный прогон есть у инструментов
+    с `SupportsDryRun`; в SDK `ToolContext.IsDryRun` и `ToolContext.ReportChange`;
+  - `execute_csharp`: код компилирует сервер, уровень `CodeExecution` выключен по умолчанию, исходник пишется в журнал;
+  - окно `Window > Unity AI Bridge` (State, History, Checkpoints, Tools): кнопки Start, Connect, Disconnect, Reconnect, Cancel, Emergency Stop;
+    остановка (`AGENT_STOPPED`) переживает перезагрузку домена и перезапуск редактора.
+- `attach_script` сам импортирует файл скрипта, который есть на диске, но Unity ещё неизвестен.
+- Протокол версии 2 (поле `call.dryRun`, `toolList.supportsDryRun`, коды `COMPILATION_FAILED` и `AGENT_STOPPED`). Сервер и пакет выходят вместе: пара
+  с разными версиями получает `PROTOCOL_MISMATCH` с подсказкой, что обновить.
+- Опубликованный exe вырос с 3,6 до 13,8 МБ (Roslyn для `execute_csharp`).
+- Границы: Undo не возвращает код `execute_csharp`, игру и файлы мимо `context.Files`; `ScriptWrite` и `CodeExecution` обходят остальные переключатели;
+  Emergency Stop не останавливает уже работающий код; восстановление точки в проекте с 1000 файлов по 1 МБ идёт около 110 с (создание 46 с); светлая тема окна
+  и мост, установленный из git, не проверены.
+
 ### Добавлено (интерфейс)
 - Интерфейс (план `docs/plans/20261217-06-ui.md`, [docs/ui.md](docs/ui.md)): uGUI с TextMeshPro (`build_ui`, `set_rect_transform`,
   `add_ui_listener`, `get_ui_layout`, `import_tmp_resources`), UI Toolkit (`write_ui_document`, `create_panel_settings`, `add_ui_document`),

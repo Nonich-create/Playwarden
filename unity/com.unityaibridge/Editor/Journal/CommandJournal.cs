@@ -8,6 +8,7 @@ using System.Reflection;
 using System.Threading;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using UnityAiBridge.Editor.History;
 using UnityAiBridge.Protocol;
 using UnityAiBridge.Sdk;
 
@@ -52,11 +53,32 @@ namespace UnityAiBridge.Editor.Journal
 
         public bool PlayMode { get; set; }
 
-        /// <summary>The command failed and what it had recorded for Undo was reverted.</summary>
+        /// <summary>The command failed, or was a dry run, and what it had recorded for Undo was reverted.</summary>
         public bool RolledBack { get; set; }
+
+        /// <summary>The command was only tried: what it did was reverted before the answer. Null for any other command.</summary>
+        public bool? DryRun { get; set; }
 
         /// <summary>What the command had changed was reverted later by undo_operation.</summary>
         public bool Undone { get; set; }
+
+        /// <summary>Who sent the command: the name and the session of the client. Null in a record of an older version.</summary>
+        public string? Client { get; set; }
+
+        /// <summary>What the command has changed, in a sentence. Null when nothing is known, as in a record of an older version.</summary>
+        public string? Summary { get; set; }
+
+        /// <summary>The objects and assets that the command has created, changed or deleted; null when none is known.</summary>
+        public IReadOnlyList<ChangedObject>? ChangedObjects { get; set; }
+
+        /// <summary>The files and folders that the command has created, changed or deleted; null when none is known.</summary>
+        public IReadOnlyList<ChangedFile>? ChangedFiles { get; set; }
+
+        /// <summary>How many more objects were changed than <see cref="ChangedObjects"/> lists; null for none.</summary>
+        public int? ObjectsOmitted { get; set; }
+
+        /// <summary>How many more files were changed than <see cref="ChangedFiles"/> lists; null for none.</summary>
+        public int? FilesOmitted { get; set; }
 
         /// <summary>The state will not change any more.</summary>
         [JsonIgnore]
@@ -89,6 +111,9 @@ namespace UnityAiBridge.Editor.Journal
         // Arguments are kept to tell later what the agent asked for, not to repeat the call.
         private const int MaxStartBytes = 16 * 1024;
 
+        // The text of C# code is kept whole: the user must be able to read what has run.
+        private const int MaxCodeStartBytes = 512 * 1024;
+
         // A larger result is left out when the record is carried over a rotation: the undo does not need it.
         private const int MaxCarriedBytes = 4 * 1024;
 
@@ -111,6 +136,9 @@ namespace UnityAiBridge.Editor.Journal
 
         // The place in the order after the newest forgotten command that could be undone. 0 when there is none.
         private long _undoableFrom;
+
+        // The place in the order after the newest command that has restored a checkpoint. 0 when there is none.
+        private long _restoredFrom;
         private bool _closed;
 
         /// <param name="editorSessionId">Goes into the records of the commands started from now on.</param>
@@ -195,6 +223,18 @@ namespace UnityAiBridge.Editor.Journal
         }
 
         /// <summary>
+        /// The command was started before a checkpoint was restored, or has restored it: the files of the project have been replaced as a
+        /// whole, and its copies and Undo steps belong to a state that is gone.
+        /// </summary>
+        public bool IsBehindRestore(JournalEntry entry)
+        {
+            lock (_gate)
+            {
+                return entry.Sequence < _restoredFrom;
+            }
+        }
+
+        /// <summary>
         /// The stored answer of a finished command, images without their content.
         /// Null when the command is unknown, not finished, or its record cannot be read.
         /// </summary>
@@ -226,13 +266,41 @@ namespace UnityAiBridge.Editor.Journal
             }
         }
 
+        /// <summary>
+        /// What the agent sent with the command; a large one is a note that it was not kept. Null when there was nothing, or the record is
+        /// forgotten or cannot be read.
+        /// </summary>
+        public JObject? ReadArgs(string requestId)
+        {
+            lock (_gate)
+            {
+                if (!_slots.TryGetValue(requestId, out var slot) || slot.Args == null)
+                {
+                    return null;
+                }
+
+                try
+                {
+                    var bytes = ReadBytes(slot.Args);
+                    return JournalJson.Read<Record>(bytes, 0, bytes.Length)?.Args;
+                }
+                catch (Exception e) when (IsStorageFailure(e) || e is JsonException)
+                {
+                    BridgeLog.Error($"The arguments of request {requestId} cannot be read from the command journal {slot.Args.Segment.Path}.", e);
+                    return null;
+                }
+            }
+        }
+
         /// <summary>Writes that the tool is about to be called. The caller calls it only after this has returned.</summary>
         /// <param name="args">What the agent sent; large ones are replaced by a note.</param>
         /// <param name="undoGroup">Null for a tool that records nothing for Undo.</param>
         /// <param name="access">The level of the tool. One that changes something waits until the record is on the disk itself.</param>
+        /// <param name="client">Who sent the command; empty when it is not known.</param>
+        /// <param name="dryRun">What the command does will be reverted before the answer.</param>
         /// <exception cref="IOException">The record is not written. The tool must not be called.</exception>
         /// <exception cref="InvalidOperationException">The id has been used: the tool must not be called again.</exception>
-        public void Start(string requestId, string tool, JObject? args, bool playMode, int? undoGroup, AccessLevel access)
+        public void Start(string requestId, string tool, JObject? args, bool playMode, int? undoGroup, AccessLevel access, string client = "", bool dryRun = false)
         {
             var now = DateTime.UtcNow;
             var entry = new JournalEntry
@@ -245,7 +313,9 @@ namespace UnityAiBridge.Editor.Journal
                 Started = now,
                 EditorSessionId = _editorSessionId,
                 UndoGroup = undoGroup,
-                PlayMode = playMode
+                PlayMode = playMode,
+                Client = client.Length > 0 ? client : null,
+                DryRun = dryRun ? true : (bool?)null
             };
 
             bool rotated;
@@ -259,7 +329,7 @@ namespace UnityAiBridge.Editor.Journal
                 entry.Sequence = _nextSequence;
                 var record = new Record(entry) { Args = args != null && args.Count > 0 ? args : null };
                 var bytes = Serialize(record);
-                if (bytes.Length > MaxStartBytes)
+                if (bytes.Length > (access == AccessLevel.CodeExecution ? MaxCodeStartBytes : MaxStartBytes))
                 {
                     record.Args = new JObject { ["notKept"] = $"The arguments take about {bytes.Length} bytes, too much for the journal." };
                     bytes = Serialize(record);
@@ -268,6 +338,10 @@ namespace UnityAiBridge.Editor.Journal
                 try
                 {
                     rotated = Append(entry, bytes, access != AccessLevel.ReadOnly);
+                    if (record.Args != null)
+                    {
+                        _slots[requestId].Args = _slots[requestId].Place;
+                    }
                 }
                 catch (Exception e) when (IsStorageFailure(e) && !(e is IOException))
                 {
@@ -311,6 +385,21 @@ namespace UnityAiBridge.Editor.Journal
         }
 
         /// <summary>
+        /// Writes that the running command has restored a checkpoint: neither it nor any command before it can be undone any more.
+        /// Never throws: without the record they only look as if they could, until the editor is started again.
+        /// </summary>
+        public void EndUndo(string requestId)
+        {
+            lock (_gate)
+            {
+                _restoredFrom = _nextSequence;
+            }
+
+            // Every record carries the place.
+            Change(requestId, _ => { }, entry => new Record(entry), null);
+        }
+
+        /// <summary>
         /// Writes the outcome. Never throws: an answer that did not reach the disk is kept in memory until this
         /// domain is unloaded, and after that the command counts as interrupted.
         /// </summary>
@@ -339,6 +428,35 @@ namespace UnityAiBridge.Editor.Journal
             Change(requestId, entry => entry.Undone = true, entry => new Record(entry) { Result = result }, result);
         }
 
+        /// <summary>
+        /// Writes what the command has changed. The time of the command stays as it was. Never throws: the command is
+        /// done, and what it has changed is only a note about it.
+        /// </summary>
+        public void SetChanges(string requestId, ChangeSet changes)
+        {
+            if (!TryGet(requestId, out var known))
+            {
+                // Forgotten by a rotation.
+                return;
+            }
+
+            var time = known.Time;
+            var result = ReadResult(requestId);
+            Change(
+                requestId,
+                entry =>
+                {
+                    entry.Time = time;
+                    entry.Summary = changes.Summary;
+                    entry.ChangedObjects = changes.Objects.Count > 0 ? changes.Objects : null;
+                    entry.ChangedFiles = changes.Files.Count > 0 ? changes.Files : null;
+                    entry.ObjectsOmitted = changes.ObjectsOmitted > 0 ? changes.ObjectsOmitted : (int?)null;
+                    entry.FilesOmitted = changes.FilesOmitted > 0 ? changes.FilesOmitted : (int?)null;
+                },
+                entry => new Record(entry) { Result = result },
+                result);
+        }
+
         public void Dispose()
         {
             lock (_gate)
@@ -356,6 +474,8 @@ namespace UnityAiBridge.Editor.Journal
 
         private void Change(string requestId, Action<JournalEntry> change, Func<JournalEntry, Record> describe, ResultMessage? result)
         {
+            // The window of the bridge redraws in an update of the editor, after this call has ended.
+            BridgeActivity.Touch();
             var rotated = false;
             lock (_gate)
             {
@@ -459,9 +579,10 @@ namespace UnityAiBridge.Editor.Journal
                 _slots.Remove(slot.Entry.RequestId);
             }
 
-            foreach (var slot in _slots.Values.Where(s => s.Full?.Segment == deleted))
+            foreach (var slot in _slots.Values)
             {
-                slot.Full = null;
+                slot.Full = slot.Full?.Segment == deleted ? null : slot.Full;
+                slot.Args = slot.Args?.Segment == deleted ? null : slot.Args;
             }
 
             // Before the records are written: they tell it to the next domain.
@@ -484,6 +605,11 @@ namespace UnityAiBridge.Editor.Journal
                     var known = _slots.TryGetValue(entry.RequestId, out var slot);
                     var (place, unsaved) = (slot?.Place, slot?.Unsaved);
                     Remember(entry, _current, offset, bytes.Length);
+                    if (record.Args != null)
+                    {
+                        _slots[entry.RequestId].Args = _slots[entry.RequestId].Place;
+                    }
+
                     if (!whole && known)
                     {
                         // While the whole record is in the previous file, the answer is read from there.
@@ -501,7 +627,9 @@ namespace UnityAiBridge.Editor.Journal
                     var bytes = (slot.Place.Segment == _previous ? TryReadBytes(slot) : null) ?? Serialize(new Record(slot.Entry));
                     var offset = _stream.Length;
                     _stream.Write(bytes, 0, bytes.Length);
+                    var hasArgs = slot.Args != null && slot.Args == slot.Place;
                     slot.Place = new Place(_current, offset, bytes.Length);
+                    slot.Args = hasArgs ? slot.Place : slot.Args;
                     carried++;
                 }
 
@@ -534,7 +662,7 @@ namespace UnityAiBridge.Editor.Journal
         private bool IsUndoable(JournalEntry entry)
         {
             return entry.IsFinished && entry.Access != AccessLevel.ReadOnly && !entry.Undone && !entry.RolledBack
-                   && entry.EditorSessionId == _editorSessionId;
+                   && entry.EditorSessionId == _editorSessionId && !(entry.Sequence < _restoredFrom);
         }
 
         // Needs the lock. New records, the oldest first, of those commands that undo_operation can still revert.
@@ -555,6 +683,14 @@ namespace UnityAiBridge.Editor.Journal
                 if (!whole)
                 {
                     record.Result = WithoutData(record.Result!, bytes.Length);
+                    bytes = Serialize(record);
+                }
+
+                // The user must be able to read the code as long as the command is listed. The undo comes first: without much space only the code of the
+                // newest ones is kept.
+                if (entry.Access == AccessLevel.CodeExecution && total + bytes.Length < _maxBytes / 4)
+                {
+                    record.Args = ReadArgs(entry.RequestId);
                     bytes = Serialize(record);
                 }
 
@@ -591,6 +727,7 @@ namespace UnityAiBridge.Editor.Journal
                     if (entry != null)
                     {
                         _undoableFrom = Math.Max(_undoableFrom, entry.UndoableFrom ?? 0);
+                        _restoredFrom = Math.Max(_restoredFrom, entry.RestoredFrom ?? 0);
                         // The same state again in the other file is a copy made by a rotation, perhaps a shortened one.
                         var full = _slots.TryGetValue(entry.RequestId, out var known) && known.Place.Segment != segment
                                    && IsSameState(known.Entry, entry)
@@ -598,6 +735,11 @@ namespace UnityAiBridge.Editor.Journal
                             : null;
                         Remember(entry, segment, start, end - start + 1);
                         _slots[entry.RequestId].Full = full;
+                        if (entry.Args != null)
+                        {
+                            entry.Args = null;
+                            _slots[entry.RequestId].Args = _slots[entry.RequestId].Place;
+                        }
                     }
                     else
                     {
@@ -737,6 +879,7 @@ namespace UnityAiBridge.Editor.Journal
         private byte[] Serialize(Record record)
         {
             record.UndoableFrom = _undoableFrom > 0 ? _undoableFrom : (long?)null;
+            record.RestoredFrom = _restoredFrom > 0 ? _restoredFrom : (long?)null;
             using (var stream = new MemoryStream())
             {
                 JournalJson.Write(stream, record);
@@ -790,7 +933,8 @@ namespace UnityAiBridge.Editor.Journal
                 Images = result.Images,
                 Error = result.Error,
                 PlayMode = result.PlayMode,
-                Persistent = result.Persistent
+                Persistent = result.Persistent,
+                DryRun = result.DryRun
             };
         }
 
@@ -837,6 +981,9 @@ namespace UnityAiBridge.Editor.Journal
             /// <summary>The line in the previous file that this one is a copy of. The copy may be without the result.</summary>
             public Place? Full { get; set; }
 
+            /// <summary>The newest line with what the agent sent; null when no file has it.</summary>
+            public Place? Args { get; set; }
+
             /// <summary>The answer that could not be written.</summary>
             public ResultMessage? Unsaved { get; set; }
         }
@@ -847,6 +994,14 @@ namespace UnityAiBridge.Editor.Journal
             /// <summary>The value of the journal when the line was written; null for 0.</summary>
             [JsonProperty(Order = 1)]
             public long? UndoableFrom { get; set; }
+
+            /// <summary>The same for the commands before a restored checkpoint.</summary>
+            [JsonProperty(Order = 1)]
+            public long? RestoredFrom { get; set; }
+
+            /// <summary>What the agent sent. Read only to see that it is there: it does not stay in memory.</summary>
+            [JsonProperty(Order = 2)]
+            public JObject? Args { get; set; }
         }
 
         /// <summary>A line of the file. The part declared here does not stay in memory.</summary>
@@ -874,9 +1029,6 @@ namespace UnityAiBridge.Editor.Journal
 
             [JsonProperty(Order = 1)]
             public DateTime? Deadline { get; set; }
-
-            [JsonProperty(Order = 2)]
-            public JObject? Args { get; set; }
 
             [JsonProperty(Order = 2)]
             public ResultMessage? Result { get; set; }

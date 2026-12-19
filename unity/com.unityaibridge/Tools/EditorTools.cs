@@ -79,7 +79,7 @@ namespace UnityAiBridge.Tools
             "Imports files changed on the disk, compiles the scripts and waits until the new code works in the editor. "
             + "Call it after every change of C# files. Gives the compile errors, or upToDate when there was nothing to compile. "
             + "New components and new tools of the project can be used after it. The rest of the errors is in get_compilation_status.",
-            Category = Category, Access = AccessLevel.ScriptWrite, Modes = ToolModes.Edit, UsesUndo = false)]
+            Category = Category, Access = AccessLevel.ScriptWrite, Modes = ToolModes.Edit, UsesUndo = false, AllowInBatch = false)]
         public static ToolResult Recompile()
         {
             var number = CompilationLog.Last?.Number ?? 0;
@@ -111,7 +111,7 @@ namespace UnityAiBridge.Tools
             "Starts the game in the editor and waits until it runs. Refused with the list of errors when scripts do not compile. "
             + "When the answer says paused, nothing moves in the game, and the note tells why. "
             + "What is changed in the scene in Play Mode is lost when it ends.",
-            Category = Category, UsesUndo = false)]
+            Category = Category, UsesUndo = false, AllowInBatch = false)]
         public static ToolResult EnterPlayMode()
         {
             if (EditorApplication.isPlaying)
@@ -153,7 +153,7 @@ namespace UnityAiBridge.Tools
         [BridgeTool(
             "exit_play_mode",
             "Stops the game and waits until the scene is back in its state from before Play Mode.",
-            Category = Category, UsesUndo = false)]
+            Category = Category, UsesUndo = false, AllowInBatch = false)]
         public static ToolResult ExitPlayMode()
         {
             if (!EditorApplication.isPlaying && !EditorApplication.isPlayingOrWillChangePlaymode)

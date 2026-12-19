@@ -7,12 +7,15 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using UnityAiBridge.Editor.History;
 using UnityAiBridge.Editor.Journal;
 using UnityAiBridge.Editor.Objects;
 using UnityAiBridge.Editor.Registry;
 using UnityAiBridge.Protocol;
 using UnityAiBridge.Sdk;
 using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine.SceneManagement;
 
 namespace UnityAiBridge.Editor.Dispatching
 {
@@ -41,6 +44,7 @@ namespace UnityAiBridge.Editor.Dispatching
         private readonly CommandJournal _journal;
         private readonly CompletionRunner _completions;
         private readonly FileBackupService _files;
+        private readonly ChangeRecorder? _changes;
         private readonly IObjectResolver _objects;
         private readonly ITypeResolver _types = new TypeResolver();
         private readonly IPropertyAccessor _properties;
@@ -59,16 +63,22 @@ namespace UnityAiBridge.Editor.Dispatching
 
         // Main thread only.
         private readonly List<Command> _waiting = new List<Command>();
-        private readonly Stopwatch _sincePoll = new Stopwatch();
         private readonly Stopwatch _sinceTakeOver = new Stopwatch();
         private Command? _current;
         private bool _updating;
+
+        // The last command or attempt with changes to record was an attempt to finish an operation.
+        private bool _attemptWasLast;
 
         /// <summary>Main thread. Takes over the commands that the domain before this one has left unfinished.</summary>
         /// <param name="pollIntervalMs">How often operations that outlive their tools are asked for the result.</param>
         /// <param name="takeOverGraceMs">
         /// How long an operation left by the domain before this one waits for somebody to ask about it before it may end.
         /// The client that has cancelled it during the reload must get the chance to say so.
+        /// </param>
+        /// <param name="changes">
+        /// Writes what the commands have changed into the journal. A command that changes something does not start while the record
+        /// of the one before it waits for the events of Unity. Null: nothing is recorded.
         /// </param>
         public MainThreadDispatcher(
             ToolInvoker invoker,
@@ -77,13 +87,15 @@ namespace UnityAiBridge.Editor.Dispatching
             CompletionRunner completions,
             FileBackupService files,
             int pollIntervalMs = PulseMs,
-            int takeOverGraceMs = 0)
+            int takeOverGraceMs = 0,
+            ChangeRecorder? changes = null)
         {
             _invoker = invoker;
             _state = state;
             _journal = journal;
             _completions = completions;
             _files = files;
+            _changes = changes;
             _objects = new ObjectResolver(EditorSession.Id);
             _properties = new PropertyAccessor(_objects, _types);
             _members = new MemberAccessor(_objects);
@@ -120,7 +132,8 @@ namespace UnityAiBridge.Editor.Dispatching
         /// <summary>Any thread.</summary>
         /// <param name="timeoutMs">Time for waiting and execution together.</param>
         /// <param name="send">Gets the progress and the answer on any thread, must not block.</param>
-        public void Enqueue(string requestId, PreparedCall call, int timeoutMs, Action<BridgeMessage> send)
+        /// <param name="client">Who sent the command, for the history; empty when it is not known.</param>
+        public void Enqueue(string requestId, PreparedCall call, int timeoutMs, Action<BridgeMessage> send, string client = "")
         {
             JournalEntry? saved;
             lock (_gate)
@@ -128,10 +141,17 @@ namespace UnityAiBridge.Editor.Dispatching
                 // Once more, under the lock: the command with this id may have finished since TryRepeat.
                 if (!IsRepeated(requestId, send, out saved))
                 {
-                    var command = new Command(requestId, call, timeoutMs, send);
+                    var command = new Command(requestId, call, timeoutMs, send, client);
                     if (_stopped)
                     {
                         Answer(command, NotExecuted(_state.State));
+                        return;
+                    }
+
+                    if (_invoker.IsStopped && !call.ByUser)
+                    {
+                        // The user pressed the button after the call was checked and before it was queued.
+                        Answer(command, StoppedByUser());
                         return;
                     }
 
@@ -139,6 +159,7 @@ namespace UnityAiBridge.Editor.Dispatching
                     _queue.Add(command);
                     command.Deadline = new Timer(_ => Expire(command), null, timeoutMs, Timeout.Infinite);
                     _pulse.Change(PulseMs, PulseMs);
+                    BridgeActivity.Touch();
                 }
             }
 
@@ -156,7 +177,8 @@ namespace UnityAiBridge.Editor.Dispatching
         /// Any thread. A command in the queue is dropped; a running one is asked to stop and decides itself;
         /// an operation that outlives its tool is cancelled through its completion in the next update.
         /// </summary>
-        public void Cancel(string requestId)
+        /// <param name="by">Who cancels, for the text of the answer: "by the user"; empty for the client itself.</param>
+        public void Cancel(string requestId, string by = "")
         {
             Command? command;
             lock (_gate)
@@ -171,7 +193,9 @@ namespace UnityAiBridge.Editor.Dispatching
                 {
                     Forget(command);
                     Answer(command, new ToolException(
-                        ErrorCodes.Cancelled, $"Tool '{command.ToolName}' was cancelled before it started. Nothing was changed."));
+                        ErrorCodes.Cancelled,
+                        $"Tool '{command.ToolName}' was cancelled {(by.Length == 0 ? "" : by + " ")}before it started. Nothing was changed."));
+                    BridgeActivity.Touch();
                     return;
                 }
 
@@ -179,11 +203,116 @@ namespace UnityAiBridge.Editor.Dispatching
                 command.CancelRequested = true;
             }
 
-            BridgeLog.Trace($"Request {requestId} ('{command.ToolName}') is asked to stop.");
+            BridgeLog.Trace($"Request {requestId} ('{command.ToolName}') is asked to stop{(by.Length == 0 ? "" : " " + by)}.");
             // Cancelling runs callbacks that the tool has registered. They must not hold the thread
             // that reads the messages of the client.
             Task.Run(() => CancelExecution(command));
             _state.Wake();
+        }
+
+        /// <summary>
+        /// Any thread. Asks the running command to stop: the tool decides itself, and one that holds the main thread in a loop
+        /// without a look at its token cannot be reached. A command that waits for its completion is not meant.
+        /// </summary>
+        /// <returns>False when no command runs.</returns>
+        public bool CancelCurrent(string by)
+        {
+            string? requestId;
+            lock (_gate)
+            {
+                requestId = _live.Values.FirstOrDefault(c => c.Status == CommandStatus.Running)?.RequestId;
+            }
+
+            if (requestId == null)
+            {
+                return false;
+            }
+
+            Cancel(requestId, by);
+            return true;
+        }
+
+        /// <summary>
+        /// Any thread. Drops the queue, asks the running command to stop, and cancels the operations that wait for their completion.
+        /// </summary>
+        /// <param name="by">Who does it, for the texts: "by the user".</param>
+        /// <param name="stopped">The agents are stopped: the commands of the queue are answered with the error of the stop.</param>
+        /// <returns>How many commands there were.</returns>
+        public int CancelAll(string by, bool stopped)
+        {
+            int dropped;
+            List<string> others;
+            lock (_gate)
+            {
+                // The queue first: nothing new starts while the others are being stopped.
+                dropped = DropQueued(by, stopped);
+                others = _live.Keys.ToList();
+            }
+
+            foreach (var requestId in others)
+            {
+                Cancel(requestId, by);
+            }
+
+            BridgeLog.Trace($"{dropped} queued commands dropped and {others.Count} running or waiting ones asked to stop {by}.");
+            BridgeActivity.Touch();
+            return dropped + others.Count;
+        }
+
+        /// <summary>Any thread. Drops the commands that have not started. The running one and the operations that wait go on.</summary>
+        /// <param name="by">Who does it, for the texts: "by the user".</param>
+        /// <returns>How many there were.</returns>
+        public int DropQueue(string by)
+        {
+            int dropped;
+            lock (_gate)
+            {
+                dropped = DropQueued(by, false);
+            }
+
+            if (dropped > 0)
+            {
+                BridgeLog.Trace($"{dropped} queued commands dropped {by}.");
+                BridgeActivity.Touch();
+            }
+
+            return dropped;
+        }
+
+        // Needs the lock.
+        private int DropQueued(string by, bool stopped)
+        {
+            var queued = _queue.ToList();
+            foreach (var command in queued)
+            {
+                _queue.Remove(command);
+                Forget(command);
+                Answer(command, stopped
+                    ? StoppedByUser()
+                    : new ToolException(
+                        ErrorCodes.Cancelled, $"Tool '{command.ToolName}' was cancelled {by} before it started. Nothing was changed."));
+            }
+
+            return queued.Count;
+        }
+
+        /// <summary>Any thread.</summary>
+        public DispatcherSnapshot Snapshot()
+        {
+            lock (_gate)
+            {
+                var queued = _queue.Select(Describe).ToList();
+                var running = _live.Values.Where(c => c.Status == CommandStatus.Running).Select(Describe).FirstOrDefault();
+                var waiting = _live.Values.Where(c => c.Status == CommandStatus.Waiting).OrderBy(c => c.Since).Select(Describe).ToList();
+                return new DispatcherSnapshot(running, queued, waiting);
+            }
+        }
+
+        // Needs the lock.
+        private static CommandInfo Describe(Command command)
+        {
+            return new CommandInfo(
+                command.RequestId, command.ToolName, command.Client, command.Status, command.Access, command.Since, command.CancelRequested);
         }
 
         /// <summary>
@@ -234,6 +363,7 @@ namespace UnityAiBridge.Editor.Dispatching
             _updating = true;
             try
             {
+                _changes?.Tick();
                 if (_current == null)
                 {
                     // Not while a tool is in the middle of its work: an attempt has an Undo group of its own.
@@ -266,6 +396,8 @@ namespace UnityAiBridge.Editor.Dispatching
         {
             var interrupted = _current;
             _current = null;
+            // Before the journal is closed by the caller.
+            _changes?.Shutdown();
             var waiting = _waiting.ToList();
             _waiting.Clear();
             lock (_gate)
@@ -317,6 +449,7 @@ namespace UnityAiBridge.Editor.Dispatching
                 CancelExecution(interrupted);
                 // Half of the work is not saved. Unloaded contents do not stay behind in the next domain.
                 interrupted.Prefabs?.Dispose();
+                interrupted.Batch?.Dispose();
                 // Its tool will not write any more, and after the reload the user may have written.
                 _files.RecordOutcome(interrupted.RequestId);
             }
@@ -447,8 +580,15 @@ namespace UnityAiBridge.Editor.Dispatching
                 }
 
                 var command = _queue[0];
+                if (command.Access != AccessLevel.ReadOnly && _changes?.IsClosing == true)
+                {
+                    // The events of Unity that are still to come belong to the command before it.
+                    return null;
+                }
+
                 _queue.RemoveAt(0);
                 command.Status = CommandStatus.Running;
+                command.Since = DateTime.UtcNow;
                 return command;
             }
         }
@@ -459,27 +599,62 @@ namespace UnityAiBridge.Editor.Dispatching
             var tool = command.Call!.Tool;
             _current = command;
             _state.SetExecuting(true);
+            try
+            {
+                // Once more, on the main thread, right before the tool: the button may have been pressed after the call was queued.
+                if (!command.Call.ByUser)
+                {
+                    _invoker.CheckNotStopped();
+                }
+            }
+            catch (ToolException e)
+            {
+                BridgeLog.Trace($"Request {command.RequestId} ('{command.ToolName}') was not started: {e.Code}.");
+                Refuse(command, e);
+                return false;
+            }
+
             command.PlayMode = _state.IsPlaying;
+            if (command.Call.DryRun)
+            {
+                try
+                {
+                    command.DryRun = DryRunGuard.Begin(command.PlayMode);
+                }
+                catch (ToolException e)
+                {
+                    BridgeLog.Trace($"Request {command.RequestId} ('{command.ToolName}'), a dry run, was not started: {e.Message}");
+                    Refuse(command, e);
+                    return false;
+                }
+            }
 
             // A tool that changes nothing gets no group: agents read often, and every new group ends
             // the Undo step that the user is in.
-            command.Scope = tool.UsesUndo ? UndoScope.Open(tool.Name) : null;
+            command.Scope = tool.UsesUndo ? UndoScope.Open(command.ToolName) : null;
             try
             {
                 // On the disk before the call: whatever happens to the editor from here on,
                 // the id is known as used.
-                _journal.Start(command.RequestId, tool.Name, command.Call.Args, command.PlayMode, command.Scope?.Group, tool.Access);
+                _journal.Start(
+                    command.RequestId, command.ToolName, command.Call.Args, command.PlayMode, command.Scope?.Group, tool.Access, command.Client, command.Call.DryRun);
             }
             catch (Exception e)
             {
                 // Whatever the reason: without the record the tool is not called.
                 CloseScope(command);
-                BridgeLog.Error($"Tool '{tool.Name}' was not started, request {command.RequestId}: the command journal {_journal.FilePath} cannot be written.", e);
+                BridgeLog.Error($"Tool '{command.ToolName}' was not started, request {command.RequestId}: the command journal {_journal.FilePath} cannot be written.", e);
                 Refuse(command, new ToolException(
                     ErrorCodes.ToolFailed,
-                    $"Tool '{tool.Name}' was not started: the command journal of the bridge cannot be written. {e.Message} Nothing was changed.",
+                    $"Tool '{command.ToolName}' was not started: the command journal of the bridge cannot be written. {e.Message} Nothing was changed.",
                     "Check the free disk space and the access to the Library folder of the project, then repeat the command."));
                 return false;
+            }
+
+            if (tool.Access != AccessLevel.ReadOnly)
+            {
+                _attemptWasLast = false;
+                _changes?.Begin(command.RequestId, command.ToolName, tool.UsesUndo);
             }
 
             command.Execution = _invoker.InvokeAsync(command.Call, CreateContext(command));
@@ -488,31 +663,76 @@ namespace UnityAiBridge.Editor.Dispatching
                 command.Scope?.Share();
             }
 
+            BridgeActivity.Touch();
             return true;
         }
 
         private ToolContext CreateContext(Command command)
         {
-            var files = _files.For(command.RequestId);
-            command.Prefabs = new PrefabScope(command.RequestId, files, level => Demand(command, level));
-            return new ToolContext(
-                command.RequestId, _objects, _properties, _types, files,
+            return CreateContext(command, FilesOf(command));
+        }
+
+        private ToolContext CreateContext(Command command, IFileJournal files)
+        {
+            command.Prefabs = new PrefabScope(command.RequestId, files, level => Demand(command, level), command.DryRun != null);
+            command.Batch = new BatchRunner(
+                command.RequestId, command.DryRun != null, command.Scope?.Group, _invoker, _files, command.Cancellation.Token,
+                (tool, progress) => CreateStepContext(command, tool, progress),
+                level => _journal.AddDemanded(command.RequestId, level),
+                (value, text) => ReportProgress(command, value, text));
+            return CreateContext(
+                command, files, command.Prefabs,
                 (value, text) => ReportProgress(command, value, text),
-                command.Cancellation.Token,
                 level => Demand(command, level),
-                command.Prefabs,
-                _members);
+                (target, before, after) => _changes?.Report(command.RequestId, target, before, after),
+                command.Batch);
+        }
+
+        private ToolContext CreateContext(
+            Command command, IFileJournal files, PrefabScope prefabs, Action<float, string?> progress, Action<AccessLevel> demand,
+            Action<string, string?, string?> report, BatchRunner? batch)
+        {
+            return new ToolContext(
+                command.RequestId, _objects, _properties, _types, files, progress, command.Cancellation.Token, demand, prefabs, _members, report,
+                command.DryRun != null, batch);
+        }
+
+        // A step of a batch works for the command of the batch, but with the name and the level of its own tool.
+        private StepContext CreateStepContext(Command command, ToolDefinition tool, Action<float, string?> progress)
+        {
+            var files = new StepFiles(FilesOf(command), _files.Normalize);
+            var reports = new List<(string Target, string? Before, string? After)>();
+            void DemandForStep(AccessLevel level) => Demand(command, tool.Name, tool.Access, level);
+            var prefabs = new PrefabScope(command.RequestId, files, DemandForStep, command.DryRun != null);
+            var context = CreateContext(
+                command, files, prefabs, progress, DemandForStep, (target, before, after) => reports.Add((target, before, after)), null);
+            return new StepContext(
+                context, prefabs, files.Paths, reports, (target, before, after) => _changes?.Report(command.RequestId, target, before, after));
+        }
+
+        private IFileJournal FilesOf(Command command)
+        {
+            return command.DryRun != null ? new NoFiles() : _files.For(command.RequestId);
         }
 
         private void Demand(Command command, AccessLevel level)
         {
-            if (command.Access == AccessLevel.ReadOnly && level != AccessLevel.ReadOnly)
+            Demand(command, command.ToolName, command.Access, level);
+        }
+
+        private void Demand(Command command, string tool, AccessLevel access, AccessLevel level)
+        {
+            if (access == AccessLevel.ReadOnly && level != AccessLevel.ReadOnly)
             {
                 // Its changes would not be reverted after a failure, and the agent was told that there are none.
-                throw new InvalidOperationException($"Tool '{command.ToolName}' is declared ReadOnly and cannot demand the access level '{level}'.");
+                throw new InvalidOperationException($"Tool '{tool}' is declared ReadOnly and cannot demand the access level '{level}'.");
             }
 
-            _invoker.Demand(command.ToolName, level);
+            if (command.Call?.ByUser != true)
+            {
+                _invoker.Demand(tool, level);
+            }
+
             _journal.AddDemanded(command.RequestId, level);
         }
 
@@ -532,7 +752,13 @@ namespace UnityAiBridge.Editor.Dispatching
                 error = e;
             }
 
-            if (result?.Completion != null)
+            if (result?.Completion != null && command.DryRun != null)
+            {
+                BatchRunner.StopCompletion(command.ToolName, command.RequestId, result.Completion);
+                error = new ToolException(
+                    ErrorCodes.ToolFailed, $"Tool '{command.ToolName}' goes on after its call has returned, and a dry run cannot wait for it. It was told to stop.");
+            }
+            else if (result?.Completion != null)
             {
                 try
                 {
@@ -552,15 +778,41 @@ namespace UnityAiBridge.Editor.Dispatching
             {
                 message = ResultMessages.Failure(
                     command.RequestId, command.ToolName, command.PlayMode, error!, command.Cancellation.Token);
-                rolledBack = Revert(command, message.Error!, out filesRestored);
+                var replaced = new List<ReplacedFile>();
+                rolledBack = Revert(command, message.Error!, replaced, out filesRestored);
                 // After the rollback, which works on the contents too.
                 command.Prefabs!.Dispose();
+                if (command.Batch!.HasRun)
+                {
+                    message.Error!.Message += command.Batch.TellStop(rolledBack, replaced);
+                    message.Data = ToolJson.ToToken(command.Batch.DescribeStop(rolledBack));
+                    // What is left is not to be hidden as reverted, neither in the history nor from an undo.
+                    rolledBack = rolledBack && !command.Batch.UndoCleared;
+                }
+
+                command.Batch.Dispose();
+            }
+            else if (command.DryRun != null)
+            {
+                // The answer is taken already: it describes what is gone now.
+                // It has run without a pause, so everything on the Undo stack since its start is its own.
+                rolledBack = command.Scope!.Rollback(true);
             }
             else
             {
                 CloseScope(command);
             }
 
+            if (command.DryRun != null)
+            {
+                command.DryRun.Restore(command.RequestId);
+                message.DryRun = true;
+                message.Persistent = false;
+                BridgeLog.Trace($"Request {command.RequestId} ('{command.ToolName}') was a dry run and is reverted.");
+            }
+
+            // After the scope is closed: its last flush hands the changes of the tool to Undo.
+            _changes?.Complete(command.RequestId, rolledBack);
             Conclude(command, message, rolledBack);
             if (filesRestored)
             {
@@ -575,7 +827,9 @@ namespace UnityAiBridge.Editor.Dispatching
             try
             {
                 error = null;
-                return ResultMessages.Success(command.RequestId, command.Access, command.UsesUndo, command.PlayMode, result);
+                // A batch has the lowest level itself; what its steps have changed may be more than a scene.
+                var onlyScene = command.UsesUndo && command.Batch?.OutlivesPlayMode != true;
+                return ResultMessages.Success(command.RequestId, command.Access, onlyScene, command.PlayMode, result);
             }
             catch (Exception e)
             {
@@ -586,7 +840,7 @@ namespace UnityAiBridge.Editor.Dispatching
 
         // Brings the editor back to where it was before a failed tool, as far as that is possible.
         // True when the changes that the tool has recorded are reverted.
-        private bool Revert(Command command, ErrorInfo error, out bool filesRestored)
+        private bool Revert(Command command, ErrorInfo error, List<ReplacedFile> replaced, out bool filesRestored)
         {
             filesRestored = false;
             if (command.Access == AccessLevel.ReadOnly)
@@ -594,7 +848,7 @@ namespace UnityAiBridge.Editor.Dispatching
                 return false;
             }
 
-            if (command.Scope != null && !command.Scope.Rollback())
+            if (command.Scope != null && !command.Scope.Rollback(command.DryRun != null))
             {
                 BridgeLog.Trace($"Request {command.RequestId} ('{command.ToolName}') failed and is not rolled back: "
                                 + $"other changes were recorded after Undo group {command.Scope.Group} was opened.");
@@ -606,7 +860,19 @@ namespace UnityAiBridge.Editor.Dispatching
 
             try
             {
-                filesRestored = _files.Restore(command.RequestId).Count > 0;
+                if (command.Batch!.HasRun)
+                {
+                    // A step may have saved a scene with the work of the user, and a later one has failed.
+                    _files.RecordOutcome(command.RequestId);
+                    var restored = _files.Restore(command.RequestId, replaced);
+                    filesRestored = restored.Count > 0;
+                    MarkUnsaved(restored);
+                }
+                else
+                {
+                    filesRestored = _files.Restore(command.RequestId).Count > 0;
+                }
+
                 return true;
             }
             catch (Exception e)
@@ -618,6 +884,19 @@ namespace UnityAiBridge.Editor.Dispatching
                 error.Message += " Files that the tool has changed are not restored. "
                                  + (e is IOException ? e.Message : $"{e.GetType().Name}: {e.Message}");
                 return false;
+            }
+        }
+
+        // An open scene whose file is back to an older state has what the file has not.
+        private static void MarkUnsaved(IReadOnlyCollection<string> restored)
+        {
+            for (var i = 0; i < SceneManager.sceneCount; i++)
+            {
+                var scene = SceneManager.GetSceneAt(i);
+                if (scene.isLoaded && !EditorApplication.isPlaying && restored.Contains(scene.path, StringComparer.OrdinalIgnoreCase))
+                {
+                    EditorSceneManager.MarkSceneDirty(scene);
+                }
             }
         }
 
@@ -674,13 +953,17 @@ namespace UnityAiBridge.Editor.Dispatching
         {
             var pending = _completions.Add(command.RequestId, command.ToolName, command.Access, command.UsesUndo, command.PlayMode, completion);
             CloseScope(command);
+            _changes?.Complete(command.RequestId, false, true);
             _journal.Wait(command.RequestId, pending.CompletionType, pending.Deadline);
             _waiting.Add(command);
             lock (_gate)
             {
                 command.Pending = pending;
                 command.Status = CommandStatus.Waiting;
+                command.Since = DateTime.UtcNow;
             }
+
+            BridgeActivity.Touch();
 
             ReleaseCurrent();
             BridgeLog.Trace($"Request {command.RequestId} ('{command.ToolName}') waits for {pending.CompletionType} "
@@ -690,15 +973,30 @@ namespace UnityAiBridge.Editor.Dispatching
 
         private void PollWaiting()
         {
-            if (_waiting.Count == 0 || (_sincePoll.IsRunning && _sincePoll.ElapsedMilliseconds < _pollIntervalMs))
+            if (_waiting.Count == 0)
             {
                 return;
             }
 
-            _sincePoll.Restart();
+            // They take turns: an operation that changes something at every attempt would keep the next command waiting until its end, and many
+            // commands would keep the operation waiting.
+            var givesWay = _attemptWasLast && IsChangeNext();
             _sinceTakeOver.Start();
             foreach (var command in _waiting.ToArray())
             {
+                if (_changes?.IsActive == true)
+                {
+                    // The events of Unity that are still to come belong to another command, or to the attempt before this one. The others are asked
+                    // in the next updates.
+                    return;
+                }
+
+                var records = command.Access != AccessLevel.ReadOnly ? _changes : null;
+                if (command.SinceAttempt?.ElapsedMilliseconds < _pollIntervalMs || (records != null && givesWay))
+                {
+                    continue;
+                }
+
                 bool cancel;
                 bool isAwaited;
                 lock (_gate)
@@ -712,8 +1010,26 @@ namespace UnityAiBridge.Editor.Dispatching
                     continue;
                 }
 
-                if (!_completions.TryFinish(command.Pending!, CreateContext(command), cancel, out var result, out var error))
+                var files = new StepFiles(FilesOf(command), _files.Normalize);
+                records?.BeginAttempt(command.RequestId, command.ToolName, command.UsesUndo);
+                var finished = _completions.TryFinish(command.Pending!, CreateContext(command, files), cancel, out var result, out var error);
+                records?.EndAttempt(command.RequestId, files.Paths, finished, error != null);
+                // From its end: a slow attempt must leave the editor some time before the next one.
+                command.SinceAttempt = Stopwatch.StartNew();
+                if (_changes?.IsActive == true)
                 {
+                    _attemptWasLast = true;
+                }
+
+                if (!finished)
+                {
+                    if (_changes?.IsActive == true)
+                    {
+                        // The others come first the next time.
+                        _waiting.Remove(command);
+                        _waiting.Add(command);
+                    }
+
                     continue;
                 }
 
@@ -733,6 +1049,15 @@ namespace UnityAiBridge.Editor.Dispatching
 
                 _waiting.Remove(command);
                 Conclude(command, message, false);
+            }
+        }
+
+        // The command that has waited longest may change something.
+        private bool IsChangeNext()
+        {
+            lock (_gate)
+            {
+                return _queue.Count > 0 && _queue[0].Access != AccessLevel.ReadOnly;
             }
         }
 
@@ -776,6 +1101,7 @@ namespace UnityAiBridge.Editor.Dispatching
 
             // For the next command, and for what the tool has left to the next update, such as a change of the play mode.
             _state.Wake();
+            BridgeActivity.Touch();
         }
 
         // The next command may start. The editor counts as executing while there is one.
@@ -802,6 +1128,7 @@ namespace UnityAiBridge.Editor.Dispatching
             }
 
             _state.Wake();
+            BridgeActivity.Touch();
         }
 
         private void ReportProgress(Command command, float value, string? text)
@@ -910,6 +1237,21 @@ namespace UnityAiBridge.Editor.Dispatching
                 "Check the result before you repeat the command.");
         }
 
+        private ToolException StoppedByUser()
+        {
+            try
+            {
+                _invoker.CheckNotStopped();
+            }
+            catch (ToolException e)
+            {
+                return e;
+            }
+
+            // Lifted in the meantime.
+            return new ToolException(ErrorCodes.AgentStopped, "The agents were stopped by the user. Nothing was changed.");
+        }
+
         private static ToolException NotExecuted(EditorState state)
         {
             return new ToolException(
@@ -925,11 +1267,12 @@ namespace UnityAiBridge.Editor.Dispatching
 
         private sealed class Command
         {
-            public Command(string requestId, PreparedCall call, int timeoutMs, Action<BridgeMessage> send)
+            public Command(string requestId, PreparedCall call, int timeoutMs, Action<BridgeMessage> send, string client)
             {
                 RequestId = requestId;
+                Client = client;
                 Call = call;
-                ToolName = call.Tool.Name;
+                ToolName = call.Tool.PublicName;
                 Access = call.Tool.Access;
                 UsesUndo = call.Tool.UsesUndo;
                 TimeoutMs = timeoutMs;
@@ -952,6 +1295,12 @@ namespace UnityAiBridge.Editor.Dispatching
             }
 
             public string RequestId { get; }
+
+            /// <summary>UTC. When the command was queued, or taken over; moves to when it started and when it began to wait.</summary>
+            public DateTime Since { get; set; } = DateTime.UtcNow;
+
+            /// <summary>Who sent the command; empty when it is not known.</summary>
+            public string Client { get; } = "";
 
             /// <summary>Null for an operation taken over from the domain before this one: its tool may be gone.</summary>
             public PreparedCall? Call { get; }
@@ -987,6 +1336,9 @@ namespace UnityAiBridge.Editor.Dispatching
             /// <summary>Time since the last progress message, null before the first one.</summary>
             public Stopwatch? SinceProgress { get; set; }
 
+            /// <summary>Time since the end of the last attempt to finish its operation, null before the first one.</summary>
+            public Stopwatch? SinceAttempt { get; set; }
+
             public bool PlayMode { get; set; }
 
             public Task<ToolResult>? Execution { get; set; }
@@ -996,6 +1348,12 @@ namespace UnityAiBridge.Editor.Dispatching
 
             /// <summary>The prefab files that the running tool, or the present attempt to finish its operation, changes.</summary>
             public PrefabScope? Prefabs { get; set; }
+
+            /// <summary>Runs the steps when the tool asks for it.</summary>
+            public BatchRunner? Batch { get; set; }
+
+            /// <summary>Set for a call that is only tried: what has to be as before when it is reverted.</summary>
+            public DryRunGuard? DryRun { get; set; }
 
             /// <summary>Set when the tool has returned and its operation goes on.</summary>
             public PendingOperation? Pending { get; set; }

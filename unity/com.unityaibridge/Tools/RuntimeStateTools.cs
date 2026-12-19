@@ -236,7 +236,7 @@ namespace UnityAiBridge.Tools
             + "When the time runs out, the answer is still ok with met: false and lastValue: look at it, it tells what the game did. "
             + "Refused while the game is paused: no frame comes to check. For a game that is stuck, use step_frames. "
             + "Operators: eq, ne, gt, lt (numbers), contains (text, list element, dictionary key), exists (not null; the object may appear later).",
-            Category = Category, Access = AccessLevel.ReadOnly, Modes = ToolModes.Play, UsesUndo = false)]
+            Category = Category, Access = AccessLevel.ReadOnly, Modes = ToolModes.Play, UsesUndo = false, AllowInBatch = false)]
         public static ToolResult WaitUntil(
             ToolContext context,
             [ToolParam(TargetText)] string target,

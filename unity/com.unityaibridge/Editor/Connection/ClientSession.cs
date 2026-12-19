@@ -9,6 +9,30 @@ using UnityAiBridge.Protocol;
 
 namespace UnityAiBridge.Editor.Connection
 {
+    /// <summary>What the window shows about a connected client.</summary>
+    internal sealed class ClientInfo
+    {
+        public ClientInfo(string name, DateTime connectedAt, DateTime lastMessageAt, int calls)
+        {
+            Name = name;
+            ConnectedAt = connectedAt;
+            LastMessageAt = lastMessageAt;
+            Calls = calls;
+        }
+
+        /// <summary>What the client called itself, and its session.</summary>
+        public string Name { get; }
+
+        /// <summary>UTC.</summary>
+        public DateTime ConnectedAt { get; }
+
+        /// <summary>UTC.</summary>
+        public DateTime LastMessageAt { get; }
+
+        /// <summary>How many commands it has sent.</summary>
+        public int Calls { get; }
+    }
+
     /// <summary>
     /// One connected client. It has a thread that reads and a thread that writes, and neither ever waits
     /// for the main thread: the client gets its answers also while the editor is busy.
@@ -29,7 +53,7 @@ namespace UnityAiBridge.Editor.Connection
         private readonly Socket _socket;
         private readonly string _token;
         private readonly Func<WelcomeMessage> _welcome;
-        private readonly Action<BridgeMessage, Action<BridgeMessage>> _handle;
+        private readonly Action<BridgeMessage, Action<BridgeMessage>, string> _handle;
         private readonly Action<ClientSession> _closed;
         private readonly int _handshakeTimeoutMs;
         private readonly Thread _reader;
@@ -41,18 +65,24 @@ namespace UnityAiBridge.Editor.Connection
         private bool _ready;
 
         private string _name = "unknown";
+        private long _connectedAt;
+        private long _lastMessageAt;
+        private int _calls;
 
         /// <param name="socket">The session closes it.</param>
         /// <param name="token">What the client must send in <c>hello</c>.</param>
         /// <param name="welcome">Called on a background thread.</param>
-        /// <param name="handle">Gets messages and the way to answer them on a background thread and must not block it.</param>
+        /// <param name="handle">
+        /// Gets messages, the way to answer them and the name of this client (its name and session) on a background thread
+        /// and must not block it.
+        /// </param>
         /// <param name="closed">Called once on a background thread.</param>
         /// <param name="handshakeTimeoutMs">How long the client may take to send <c>hello</c>.</param>
         public ClientSession(
             Socket socket,
             string token,
             Func<WelcomeMessage> welcome,
-            Action<BridgeMessage, Action<BridgeMessage>> handle,
+            Action<BridgeMessage, Action<BridgeMessage>, string> handle,
             Action<ClientSession> closed,
             int handshakeTimeoutMs)
         {
@@ -72,6 +102,18 @@ namespace UnityAiBridge.Editor.Connection
         {
             _writer.Start();
             _reader.Start();
+        }
+
+        /// <summary>Any thread. Null before the handshake and after the end of the session.</summary>
+        public ClientInfo? Describe()
+        {
+            lock (_gate)
+            {
+                return _ready && !_outgoing.IsAddingCompleted
+                    ? new ClientInfo(_name, new DateTime(Interlocked.Read(ref _connectedAt), DateTimeKind.Utc),
+                        new DateTime(Interlocked.Read(ref _lastMessageAt), DateTimeKind.Utc), Volatile.Read(ref _calls))
+                    : null;
+            }
         }
 
         /// <summary>Any thread, never blocks. Does nothing before the handshake and after the end of the session.</summary>
@@ -141,6 +183,7 @@ namespace UnityAiBridge.Editor.Connection
                 CompleteSending();
                 _socket.Close();
                 _closed(this);
+                BridgeActivity.Touch();
             }
         }
 
@@ -200,7 +243,10 @@ namespace UnityAiBridge.Editor.Connection
                 return Refuse(
                     buffer, ErrorCodes.ProtocolMismatch,
                     $"The editor speaks version {ProtocolConstants.Version} of the protocol, the client speaks version {hello.ProtocolVersion}.",
-                    "Install the same version of the server and of the Unity package com.unityaibridge.");
+                    (hello.ProtocolVersion < ProtocolConstants.Version
+                        ? "The server UnityAiBridge.Server is older than the Unity package com.unityaibridge in this project: update the server and start it again."
+                        : "The Unity package com.unityaibridge in this project is older than the server: update the package.")
+                    + " The two are released together and must have the same version.");
             }
 
             _socket.ReceiveTimeout = 0;
@@ -214,9 +260,12 @@ namespace UnityAiBridge.Editor.Connection
 
                 // Under the lock: a change of the state is either in the welcome or sent after it.
                 _outgoing.Add(_welcome());
+                Interlocked.Exchange(ref _connectedAt, DateTime.UtcNow.Ticks);
+                Interlocked.Exchange(ref _lastMessageAt, DateTime.UtcNow.Ticks);
                 _ready = true;
             }
 
+            BridgeActivity.Touch();
             return true;
         }
 
@@ -290,9 +339,16 @@ namespace UnityAiBridge.Editor.Connection
                     continue;
                 }
 
+                // Pings arrive every few seconds and are not a reason to redraw anything.
+                Interlocked.Exchange(ref _lastMessageAt, DateTime.UtcNow.Ticks);
+                if (message is CallMessage)
+                {
+                    Interlocked.Increment(ref _calls);
+                }
+
                 try
                 {
-                    _handle(message!, Send);
+                    _handle(message!, Send, _name);
                 }
                 catch (Exception e) when (!(e is ThreadAbortException))
                 {
@@ -349,7 +405,8 @@ namespace UnityAiBridge.Editor.Connection
                         Hint = "Do not repeat a command that changes something. Ask for less data."
                     },
                     PlayMode = result.PlayMode,
-                    Persistent = result.Persistent
+                    Persistent = result.Persistent,
+                    DryRun = result.DryRun
                 });
             }
         }

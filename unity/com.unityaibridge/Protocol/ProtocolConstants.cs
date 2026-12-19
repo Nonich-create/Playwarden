@@ -4,7 +4,12 @@ namespace UnityAiBridge.Protocol
 {
     public static class ProtocolConstants
     {
-        public const int Version = 1;
+        /// <summary>
+        /// 2: the field dryRun of a call and of a result, supportsDryRun of a tool, data next to an error,
+        /// the state Stopped and the error AGENT_STOPPED.
+        /// Both sides must have the same version: they are released together.
+        /// </summary>
+        public const int Version = 2;
 
         /// <summary>Largest allowed JSON body of one frame, in bytes.</summary>
         public const int MaxFrameBytes = 32 * 1024 * 1024;
@@ -56,6 +61,12 @@ namespace UnityAiBridge.Protocol
         public const string ClipReadOnly = "CLIP_READ_ONLY";
         public const string TmpResourcesMissing = "TMP_RESOURCES_MISSING";
         public const string UxmlInvalid = "UXML_INVALID";
+
+        // Only the server gives it.
+        public const string CompilationFailed = "COMPILATION_FAILED";
+
+        /// <summary>The user has pressed Emergency Stop in the editor: no command is run until the user presses Start.</summary>
+        public const string AgentStopped = "AGENT_STOPPED";
     }
 
     public enum EditorState
@@ -67,6 +78,9 @@ namespace UnityAiBridge.Protocol
         PlayMode,
         Building,
         ShuttingDown,
+
+        /// <summary>The user has stopped the agents. The port stays open to answer every call with AGENT_STOPPED.</summary>
+        Stopped,
 
         // Known only to the server: the editor never sends these two.
         Disconnected,

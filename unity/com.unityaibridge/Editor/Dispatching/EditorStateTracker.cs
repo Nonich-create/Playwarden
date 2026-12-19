@@ -24,6 +24,7 @@ namespace UnityAiBridge.Editor.Dispatching
         private long _wokenAt;
 
         private bool _executing;
+        private bool _stopped;
         private bool _final;
 
         /// <param name="signalTick">Asks the editor for an update; null when there is no way to do it.</param>
@@ -77,13 +78,20 @@ namespace UnityAiBridge.Editor.Dispatching
             _isPlaying = EditorApplication.isPlaying;
             if (!_final)
             {
-                Set(Choose(BuildPipeline.isBuildingPlayer, EditorApplication.isCompiling, _executing, _isPlaying));
+                Set(Choose(BuildPipeline.isBuildingPlayer, EditorApplication.isCompiling, _executing, _isPlaying, _stopped));
             }
         }
 
         public void SetExecuting(bool executing)
         {
             _executing = executing;
+            Refresh();
+        }
+
+        /// <summary>The user has stopped the agents, or has let them work again. The state tells it to everybody who connects.</summary>
+        public void SetStopped(bool stopped)
+        {
+            _stopped = stopped;
             Refresh();
         }
 
@@ -94,9 +102,11 @@ namespace UnityAiBridge.Editor.Dispatching
             Set(state);
         }
 
-        internal static EditorState Choose(bool building, bool compiling, bool executing, bool playing)
+        internal static EditorState Choose(bool building, bool compiling, bool executing, bool playing, bool stopped = false)
         {
-            return building ? EditorState.Building
+            // Before the rest: a stopped agent must not read "Ready" or "Compiling" and wait for the editor.
+            return stopped ? EditorState.Stopped
+                : building ? EditorState.Building
                 : compiling ? EditorState.Compiling
                 : executing ? EditorState.Executing
                 : playing ? EditorState.PlayMode

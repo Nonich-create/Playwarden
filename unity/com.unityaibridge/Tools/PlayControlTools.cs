@@ -95,7 +95,7 @@ namespace UnityAiBridge.Tools
             "Pauses the game if it runs, then lets it run the given number of frames, one by one, and leaves it paused. "
             + "Exact: every frame runs Update and the rest of the game loop once. Use it to look at a game frame by frame. "
             + "Gives the frame and the time of the game. A game that was running may have run a frame before the pause.",
-            Category = Category, Modes = ToolModes.Play, UsesUndo = false)]
+            Category = Category, Modes = ToolModes.Play, UsesUndo = false, AllowInBatch = false)]
         public static ToolResult StepFrames(
             ToolContext context,
             [ToolParam("How many frames to run, from 1 to 1000.")] int count = 1)
@@ -147,7 +147,7 @@ namespace UnityAiBridge.Tools
             "Waits until the given seconds of the game have passed. They are the seconds of Time.time, so they depend on the time scale: "
             + "at scale 2 two seconds of the game are one second of the clock. "
             + "Refused while the game is paused or its time scale is 0: no time passes then.",
-            Category = Category, Access = AccessLevel.ReadOnly, Modes = ToolModes.Play, UsesUndo = false)]
+            Category = Category, Access = AccessLevel.ReadOnly, Modes = ToolModes.Play, UsesUndo = false, AllowInBatch = false)]
         public static ToolResult WaitGameTime(
             [ToolParam("Seconds of the game, more than 0 and up to 3600.")] float seconds)
         {

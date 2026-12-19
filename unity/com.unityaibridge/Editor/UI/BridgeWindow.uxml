@@ -1,0 +1,83 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements" xmlns:uie="UnityEditor.UIElements" editor-extension-mode="True">
+    <ui:VisualElement name="bridge-root" class="bridge-root">
+        <ui:VisualElement name="banner" class="banner">
+            <ui:Label name="banner-title" class="banner-title" />
+            <ui:Label name="banner-text" class="banner-text" />
+        </ui:VisualElement>
+
+        <ui:VisualElement name="restore-banner" class="banner banner-closed">
+            <ui:Label name="restore-banner-title" text="A restore of a checkpoint stopped half-way" class="banner-title" />
+            <ui:Label name="restore-banner-text" class="banner-text" />
+        </ui:VisualElement>
+
+        <ui:VisualElement name="toolbar" class="button-row">
+            <ui:Button name="button-start" text="Start" class="primary" />
+            <ui:Button name="button-connect" text="Connect" />
+            <ui:Button name="button-disconnect" text="Disconnect" />
+            <ui:Button name="button-reconnect" text="Reconnect" />
+            <ui:VisualElement class="gap" />
+            <ui:Button name="button-cancel-current" text="Cancel Current" />
+            <ui:Button name="button-cancel-all" text="Cancel All" />
+            <ui:VisualElement class="gap" />
+            <ui:Button name="button-emergency-stop" text="Emergency Stop" class="danger" />
+            <ui:VisualElement class="gap" />
+            <ui:Button name="button-clear-logs" text="Clear Logs" />
+            <ui:Button name="button-refresh-tools" text="Refresh Tools" />
+        </ui:VisualElement>
+        <ui:Label name="status-line" class="status-line" />
+
+        <ui:VisualElement name="tab-bar" class="tab-bar">
+            <ui:Button name="tab-state" text="State" class="tab" />
+            <ui:Button name="tab-history" text="History" class="tab" />
+            <ui:Button name="tab-checkpoints" text="Checkpoints" class="tab" />
+            <ui:Button name="tab-tools" text="Tools" class="tab" />
+        </ui:VisualElement>
+
+        <ui:ScrollView name="page-state" class="page">
+            <ui:Label text="Connection" class="section-title" />
+            <ui:VisualElement name="connection-rows" class="card" />
+            <ui:Label text="Agents" class="section-title" />
+            <ui:VisualElement name="agents-list" class="card" />
+            <ui:Label text="Current operation" class="section-title" />
+            <ui:VisualElement name="current-list" class="card" />
+            <ui:Label text="Queue" class="section-title" />
+            <ui:VisualElement name="queue-list" class="card" />
+            <ui:Label text="Errors and refused calls" class="section-title" />
+            <ui:VisualElement name="log-list" class="card" />
+        </ui:ScrollView>
+
+        <ui:VisualElement name="page-history" class="page">
+            <ui:VisualElement class="button-row">
+                <ui:Toggle name="history-only-changes" text="Only commands that changed something or may have" />
+            </ui:VisualElement>
+            <ui:Label name="history-note" class="status-line" />
+            <ui:Button name="history-undo-later" class="danger" />
+            <ui:ScrollView name="history-scroll" class="page-scroll">
+                <ui:VisualElement name="history-list" />
+                <ui:Button name="history-more" text="Show more" />
+            </ui:ScrollView>
+        </ui:VisualElement>
+
+        <ui:VisualElement name="page-checkpoints" class="page">
+            <ui:Label name="checkpoints-text" class="status-line muted" />
+            <ui:VisualElement class="button-row">
+                <ui:TextField name="checkpoint-name" class="name-field" />
+                <ui:Button name="checkpoint-create" text="Create Checkpoint" />
+            </ui:VisualElement>
+            <ui:Label name="checkpoints-note" class="status-line" />
+            <ui:ScrollView name="checkpoints-scroll" class="page-scroll">
+                <ui:VisualElement name="checkpoints-list" />
+            </ui:ScrollView>
+        </ui:VisualElement>
+
+        <ui:VisualElement name="page-tools" class="page">
+            <uie:ToolbarSearchField name="tools-search" />
+            <ui:ScrollView name="tools-scroll" class="page-scroll">
+                <ui:Label text="Access levels" class="section-title" />
+                <ui:VisualElement name="levels-list" />
+                <ui:Label text="Tools" class="section-title" />
+                <ui:VisualElement name="tools-list" />
+            </ui:ScrollView>
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>

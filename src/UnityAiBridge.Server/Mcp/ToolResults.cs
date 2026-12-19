@@ -21,7 +21,7 @@ internal static class ToolResults
         {
             if (result.Data != null)
             {
-                content.Add(Text(Cut(result.Data, paged)));
+                content.Add(Text(Cut(result.Data, paged, result.DryRun || !changes)));
             }
 
             foreach (var image in result.Images ?? [])
@@ -32,6 +32,11 @@ internal static class ToolResults
         else
         {
             content.Add(Text(Write(Describe(result.Error, result.RequestId))));
+            if (result.Data != null)
+            {
+                // Such as the steps of a batch.
+                content.Add(Text(Cut(result.Data, paged, result.DryRun || !changes)));
+            }
         }
 
         if (result.Ok && (changes || result.PlayMode))
@@ -48,7 +53,12 @@ internal static class ToolResults
             if (changes)
             {
                 about["persistent"] = result.Persistent;
-                if (result is { PlayMode: true, Persistent: false })
+                if (result.DryRun)
+                {
+                    about["dryRun"] = true;
+                    about["note"] = "This was a dry run: everything is reverted and nothing was changed. Ids of objects that it made lead to nothing.";
+                }
+                else if (result is { PlayMode: true, Persistent: false })
                 {
                     about["note"] = "The change is lost when Play Mode ends.";
                 }
@@ -70,9 +80,16 @@ internal static class ToolResults
         return new CallToolResult { Content = [Text(Write(value))] };
     }
 
-    public static CallToolResult FromError(ErrorInfo error)
+    /// <param name="data">What else is known about the failure, in a block of its own.</param>
+    public static CallToolResult FromError(ErrorInfo error, JObject? data = null)
     {
-        return new CallToolResult { Content = [Text(Write(Describe(error, null)))], IsError = true };
+        var result = new CallToolResult { Content = [Text(Write(Describe(error, null)))], IsError = true };
+        if (data != null)
+        {
+            result.Content.Add(Text(Write(data)));
+        }
+
+        return result;
     }
 
     public static JObject Describe(ErrorInfo? error, string? requestId)
@@ -95,7 +112,7 @@ internal static class ToolResults
         return description;
     }
 
-    private static string Cut(JToken data, bool paged)
+    private static string Cut(JToken data, bool paged, bool repeatable)
     {
         var text = Write(data);
         if (text.Length <= MaxTextLength)
@@ -107,7 +124,9 @@ internal static class ToolResults
         var length = char.IsHighSurrogate(text[MaxTextLength - 1]) ? MaxTextLength - 1 : MaxTextLength;
         var advice = paged
             ? "Repeat the call with a smaller 'limit' and go on with 'cursor' from 'nextCursor' of each answer."
-            : "Repeat the call with arguments that narrow the answer.";
+            : repeatable
+                ? "Repeat the call with arguments that narrow the answer."
+                : "Do not repeat a call that changes something to see the rest: read it with a tool that only reads.";
         return $"{text[..length]}\n[Cut: {length} of {text.Length} characters are shown, so this is not complete JSON. {advice}]";
     }
 

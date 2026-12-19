@@ -15,12 +15,14 @@
   Не проверено: Render Pipeline, Canvas в режимах Screen Space Camera и World Space.
 - [20261217-07-animation](docs/plans/20261217-07-animation.md) — клипы, контроллер Animator одним описанием, проверка и покадровый просмотр
   ([docs/animation.md](docs/animation.md)). Не проверено: клипы гуманоидов на настоящей модели, SRP-проект.
+- [20261217-04-change-control](docs/plans/20261217-04-change-control.md) — история изменений, контрольные точки, пакетное выполнение с пробным прогоном,
+  выполнение C# и окно плагина с аварийной остановкой ([docs/undo-and-checkpoints.md](docs/undo-and-checkpoints.md)). Не проверено: светлая тема окна, мост из git,
+  проект с тысячами крупных файлов (создание и восстановление точки там долгие).
 
 ## В планах
 
 | План | О чём |
 |---|---|
-| [04-change-control](docs/plans/20261217-04-change-control.md) | История изменений, контрольные точки, пробный прогон, пакетное выполнение, окно плагина, выполнение C# |
 | [05-project-ops](docs/plans/20261217-05-project-ops.md) | Тесты проекта, профайлер, настройки, пакеты, сборка |
 | [08-rendering-physics-nav](docs/plans/20261217-08-rendering-physics-nav.md) | Материалы, свет, камеры, физика, NavMesh |
 | [09-terrain](docs/plans/20261217-09-terrain.md) | Ландшафт |

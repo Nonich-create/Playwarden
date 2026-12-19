@@ -21,6 +21,7 @@ namespace UnityAiBridge.Editor.Tests.Security
         public void Clean()
         {
             EditorPrefs.DeleteKey(PrefsKey);
+            EditorPrefs.DeleteKey(PrefsKey + ".stopped");
         }
 
         [Test]
@@ -112,6 +113,10 @@ namespace UnityAiBridge.Editor.Tests.Security
                 window.Show();
                 BridgePreferencesProvider.Fill(window.rootVisualElement, policy, registry);
 
+                // ScriptWrite is on by default and gets round the others: to be read without pointing at it.
+                Assert.That(window.rootVisualElement.Q<Label>("warning-ScriptWrite").text, Does.Contain("gets round all other switches"));
+                Assert.That(window.rootVisualElement.Q<Label>("warning-CodeExecution").text, Does.Contain("other switches do not limit it"));
+
                 Click(window, "AssetWrite");
                 Click(window, "BuildExecution");
                 Click(window, "cut_tree");
@@ -127,6 +132,136 @@ namespace UnityAiBridge.Editor.Tests.Security
             {
                 window.Close();
             }
+        }
+
+        [Test]
+        public void Stopped_agents_are_refused_whatever_the_switches_say_and_the_refusal_is_counted()
+        {
+            var policy = new AccessPolicy(PrefsKey);
+            var tool = Tool();
+            Assert.That(policy.IsStopped, Is.False);
+            var changes = 0;
+            policy.Changed += () => changes++;
+
+            policy.Stop("test");
+            policy.Stop("again");
+
+            Assert.That(policy.IsStopped, Is.True);
+            Assert.That(policy.StopReason, Is.EqualTo("test"), "A second press changes nothing.");
+            Assert.That(policy.StoppedAt, Is.Not.Null);
+            Assert.That(changes, Is.EqualTo(1));
+            foreach (var call in new System.Action[] { () => policy.Demand(tool), () => policy.Demand("cut_tree", AccessLevel.ReadOnly), policy.CheckNotStopped })
+            {
+                var error = Assert.Throws<ToolException>(() => call());
+                Assert.That(error.Code, Is.EqualTo(ToolErrorCodes.AgentStopped));
+                Assert.That(error.Message, Does.Contain("Nothing was changed"));
+                Assert.That(error.Hint, Does.Contain("only the user can lift it").And.Contain("Window > Unity AI Bridge"));
+            }
+
+            Assert.That(policy.RefusedWhileStopped, Is.EqualTo(3));
+
+            policy.Resume();
+            policy.Resume();
+
+            Assert.That(policy.IsStopped, Is.False);
+            Assert.That(changes, Is.EqualTo(2));
+            Assert.DoesNotThrow(() => policy.Demand(tool));
+            Assert.That(policy.StoppedAt, Is.Null);
+        }
+
+        [Test]
+        public void Stop_survives_a_reload_and_a_restart_of_the_editor_and_only_resume_lifts_it()
+        {
+            new AccessPolicy(PrefsKey).Stop("button");
+
+            // What the next domain, or the next run of the editor, makes of the same settings.
+            var loaded = new AccessPolicy(PrefsKey);
+
+            Assert.That(loaded.IsStopped, Is.True);
+            Assert.That(loaded.StopReason, Is.EqualTo("button"));
+            Assert.That(loaded.StoppedAt.Value, Is.EqualTo(System.DateTime.UtcNow).Within(System.TimeSpan.FromMinutes(1)));
+            Assert.That(Assert.Throws<ToolException>(() => loaded.Demand(Tool())).Code, Is.EqualTo(ToolErrorCodes.AgentStopped));
+            // Neither a switch of a level nor of a tool takes it away.
+            loaded.SetLevel(AccessLevel.ReadOnly, true);
+            loaded.SetTool("cut_tree", true);
+            Assert.That(new AccessPolicy(PrefsKey).IsStopped, Is.True);
+
+            loaded.Resume();
+
+            Assert.That(new AccessPolicy(PrefsKey).IsStopped, Is.False);
+        }
+
+        [TestCase("not json")]
+        [TestCase("{}")]
+        [TestCase("{\"at\":\"yesterday\",\"reason\":\"x\"}")]
+        public void Stop_that_cannot_be_read_stays_a_stop(string stored)
+        {
+            EditorPrefs.SetString(PrefsKey + ".stopped", stored);
+            LogAssert.Expect(LogType.Error, new Regex("so they stay stopped"));
+
+            var policy = new AccessPolicy(PrefsKey);
+
+            Assert.That(policy.IsStopped, Is.True);
+            Assert.That(Assert.Throws<ToolException>(() => policy.Demand(Tool())).Code, Is.EqualTo(ToolErrorCodes.AgentStopped));
+        }
+
+        [Test]
+        public void Switches_of_the_window_and_of_the_preferences_page_are_the_same_ones()
+        {
+            var policy = new AccessPolicy(PrefsKey);
+            var registry = ToolRegistry.Build(new[] { ToolTestHelper.Candidate(typeof(AccessPolicyTests), nameof(CutTree), CutTreeAttribute) });
+            // A toggle tells about its change only when it is in a window.
+            var window = ScriptableObject.CreateInstance<EditorWindow>();
+            window.Show();
+            var root = window.rootVisualElement;
+            var view = new AccessView(policy);
+            view.AddLevels(root);
+            view.AddTools(root, registry);
+
+            try
+            {
+                policy.SetLevel(AccessLevel.AssetWrite, false);
+                policy.SetTool("cut_tree", false);
+                policy.SetCategory("Garden", false);
+                Assert.That(root.Q<Toggle>("AssetWrite").value, Is.True, "Nothing has told the view yet.");
+                view.Sync();
+
+                Assert.That(root.Q<Toggle>("AssetWrite").value, Is.False);
+                Assert.That(root.Q<Toggle>("cut_tree").value, Is.False);
+                Assert.That(root.Q<Toggle>("Garden").value, Is.False);
+                Assert.That(root.Q<Toggle>("cut_tree").enabledSelf, Is.True);
+                Assert.That(root.Q<Toggle>("cut_tree").parent.enabledSelf, Is.False, "The tools of a category that is off cannot be switched.");
+
+                root.Q<Toggle>("AssetWrite").value = true;
+                Assert.That(policy.IsLevelEnabled(AccessLevel.AssetWrite), Is.True);
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [Test]
+        public void Tools_can_be_found_by_a_part_of_the_name_or_of_the_category()
+        {
+            var policy = new AccessPolicy(PrefsKey);
+            var registry = ToolRegistry.Build(new[] { ToolTestHelper.Candidate(typeof(AccessPolicyTests), nameof(CutTree), CutTreeAttribute) });
+            var view = new AccessView(policy);
+
+            var byName = new VisualElement();
+            view.AddTools(byName, registry, "CUT");
+            Assert.That(view.ListedTools, Is.EqualTo(1));
+            Assert.That(byName.Q<Toggle>("cut_tree"), Is.Not.Null);
+
+            var byCategory = new VisualElement();
+            view.AddTools(byCategory, registry, "garde");
+            Assert.That(view.ListedTools, Is.EqualTo(1));
+
+            var none = new VisualElement();
+            view.AddTools(none, registry, "plant");
+            Assert.That(view.ListedTools, Is.Zero);
+            Assert.That(none.Q<Toggle>("cut_tree"), Is.Null);
+            Assert.That(none.Q<Label>().text, Is.EqualTo("No tool matches."));
         }
 
         [Test]

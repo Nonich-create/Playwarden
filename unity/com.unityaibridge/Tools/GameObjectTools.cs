@@ -105,7 +105,7 @@ namespace UnityAiBridge.Tools
             "create_game_object",
             "Creates an empty object, or a primitive such as a cube, with an optional parent, transform and components. "
             + "Gives the new object's description with its id.",
-            Category = Category)]
+            Category = Category, SupportsDryRun = true)]
         public static GameObjectInfo CreateGameObject(
             ToolContext context,
             [ToolParam("Name of the object. Default: the name of the primitive, or GameObject.")] string? name = null,
@@ -187,7 +187,7 @@ namespace UnityAiBridge.Tools
         [BridgeTool(
             "delete_game_object",
             "Deletes an object with everything below it. It can be undone with undo_operation.",
-            Category = Category, Destructive = true)]
+            Category = Category, Destructive = true, SupportsDryRun = true)]
         public static DeleteResult DeleteGameObject(
             ToolContext context,
             [ToolParam("Id or scene path of the object, or its place inside of a prefab file: Assets/Enemy.prefab#/Enemy/Weapon.")] string target)
@@ -214,6 +214,8 @@ namespace UnityAiBridge.Tools
                 DescendantCount = go.GetComponentsInChildren<Transform>(true).Length - 1
             };
             var scene = go.scene;
+            // Unity tells the history only the id of a deleted object, not its name.
+            context.ReportChange(result.Path ?? target, "exists", null);
             Undo.DestroyObjectImmediate(go);
             if (!EditorApplication.isPlaying)
             {
@@ -227,7 +229,7 @@ namespace UnityAiBridge.Tools
             "set_transform",
             "Changes the position, rotation or scale of an object, in local or world space, and its parent, name, tag, layer or activity. "
             + "Only the given values change. Gives the object's description after the change.",
-            Category = Category)]
+            Category = Category, SupportsDryRun = true)]
         public static GameObjectInfo SetTransform(
             ToolContext context,
             [ToolParam("Id or scene path of the object, or its place inside of a prefab file: Assets/Enemy.prefab#/Enemy/Weapon.")] string target,
@@ -253,7 +255,7 @@ namespace UnityAiBridge.Tools
             "Duplicates objects with everything below them, as the Duplicate command of the editor does: each copy is next to its original, "
             + "has a unique name, and stays an instance of its prefab with the same overrides. The whole call is one undo step. "
             + "A target that is missing or that lies below another target stops the call before anything is copied.",
-            Category = Category)]
+            Category = Category, SupportsDryRun = true)]
         public static DuplicateResult DuplicateGameObjects(
             ToolContext context,
             [ToolParam("Ids or scene paths of the objects to duplicate.")] string[] targets)
@@ -310,7 +312,7 @@ namespace UnityAiBridge.Tools
             "update_game_objects",
             "Gives several objects the same changes: name, parent, activity, tag, layer, position, rotation or scale. Only the given values change. "
             + "Everything is checked before the first object changes, and the whole call is one undo step.",
-            Category = Category)]
+            Category = Category, SupportsDryRun = true)]
         public static UpdateResult UpdateGameObjects(
             ToolContext context,
             [ToolParam("Ids or scene paths of the objects.")] string[] targets,

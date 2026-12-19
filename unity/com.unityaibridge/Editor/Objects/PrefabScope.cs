@@ -34,11 +34,14 @@ namespace UnityAiBridge.Editor.Objects
         private readonly string _requestId;
         private readonly IFileJournal _files;
         private readonly Action<AccessLevel> _demand;
+        private readonly bool _dryRun;
         private readonly List<Contents> _own = new List<Contents>();
 
         /// <param name="demand">Throws when the user does not allow the level.</param>
-        public PrefabScope(string requestId, IFileJournal files, Action<AccessLevel> demand)
+        /// <param name="dryRun">What the command does is reverted, so no prefab can be changed: it would have to be saved first.</param>
+        public PrefabScope(string requestId, IFileJournal files, Action<AccessLevel> demand, bool dryRun = false)
         {
+            _dryRun = dryRun;
             _requestId = requestId;
             _files = files;
             _demand = demand;
@@ -99,6 +102,14 @@ namespace UnityAiBridge.Editor.Objects
 
         public void Check(string path)
         {
+            if (_dryRun)
+            {
+                throw new ToolException(
+                    ToolErrorCodes.InvalidArguments,
+                    $"A dry run works only with objects of open scenes, and this one would change the prefab '{path}'. Nothing was changed.",
+                    "Make the change without dryRun: undo_operation brings the file back.");
+            }
+
             RequireEditable(path, AssetDatabase.LoadMainAssetAtPath(path));
             if (EditorApplication.isPlaying)
             {

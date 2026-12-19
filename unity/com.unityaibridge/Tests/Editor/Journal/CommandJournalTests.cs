@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
+using UnityAiBridge.Editor.History;
 using UnityAiBridge.Editor.Journal;
 using UnityAiBridge.Protocol;
 using UnityAiBridge.Sdk;
@@ -352,9 +353,17 @@ namespace UnityAiBridge.Editor.Tests.Journal
         public void New_state_of_a_command_keeps_everything_else()
         {
             Journal.Start("r0", "plant", null, false, 3, AccessLevel.SceneWrite);
-            Journal.Start("r1", "plant", null, true, 4, AccessLevel.AssetWrite);
+            Journal.Start("r1", "plant", null, true, 4, AccessLevel.AssetWrite, "claude s1", true);
             Journal.AddDemanded("r1", AccessLevel.ScriptWrite);
             Journal.Finish("r1", CommandStatus.Failed, Failure("r1", ErrorCodes.ToolFailed, "No"), true);
+            Journal.SetChanges("r1", new ChangeSet
+            {
+                Summary = "Created 1 object.",
+                Objects = new List<ChangedObject> { new ChangedObject { Target = "/Tree", Change = "created", Details = new List<string> { "a" }, Count = 2 } },
+                Files = new List<ChangedFile> { new ChangedFile { Path = "Assets/A.txt", Change = "changed" } },
+                ObjectsOmitted = 3,
+                FilesOmitted = 4
+            });
             Journal.TryGet("r1", out var before);
 
             Journal.MarkUndone("r1");
@@ -365,7 +374,8 @@ namespace UnityAiBridge.Editor.Tests.Journal
             Assert.That(before.Undone, Is.False, "An entry that is handed out does not change.");
             foreach (var property in typeof(JournalEntry).GetProperties().Where(p => p.Name != "Undone" && p.Name != "Time"))
             {
-                Assert.That(property.GetValue(after), Is.EqualTo(property.GetValue(before)), property.Name);
+                // Lists of objects are compared by what they say.
+                Assert.That(JournalJson.ToText(property.GetValue(after)), Is.EqualTo(JournalJson.ToText(property.GetValue(before))), property.Name);
                 Assert.That(property.GetValue(after), Is.Not.Null, property.Name);
             }
         }
@@ -594,6 +604,56 @@ namespace UnityAiBridge.Editor.Tests.Journal
                 Read(number);
                 return $"read{number++}";
             }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Code_that_has_run_can_be_read_as_long_as_the_command_is_listed(bool reload)
+        {
+            _store.Dispose();
+            _store = new TestStore(20000);
+            var rotations = 0;
+            Journal.Rotated += () => rotations++;
+            Journal.Start("code", "execute_csharp", new JObject { ["source"] = "return 1;\n// end" }, false, 5, AccessLevel.CodeExecution);
+            Assert.That((string)Journal.ReadArgs("code")["source"], Is.EqualTo("return 1;\n// end"), "Also while it runs.");
+            Journal.Finish("code", CommandStatus.Succeeded, Result("code"), false);
+            Journal.SetChanges("code", new ChangeSet { Summary = "Nothing." });
+            for (var i = 0; i < 12; i++)
+            {
+                Read(i, 5000);
+                if (reload)
+                {
+                    _store.Reload();
+                    Journal.Rotated += () => rotations++;
+                }
+            }
+
+            Assert.That(rotations, Is.GreaterThan(2), "The file with the first record is gone.");
+            Assert.That(Journal.Contains("read0"), Is.False);
+            Assert.That((string)Journal.ReadArgs("code")?["source"], Is.EqualTo("return 1;\n// end"));
+            Assert.That(Journal.ReadArgs("read11"), Is.Null, "It had none.");
+            Assert.That(Journal.ReadArgs("nobody"), Is.Null);
+        }
+
+        [Test]
+        public void Code_that_is_kept_does_not_push_changes_out_of_the_journal()
+        {
+            _store.Dispose();
+            _store = new TestStore(20000);
+            for (var i = 0; i < 4; i++)
+            {
+                Journal.Start($"code{i}", "execute_csharp", new JObject { ["source"] = new string((char)('a' + i), 4000) }, false, 5, AccessLevel.CodeExecution);
+                Journal.Finish($"code{i}", CommandStatus.Succeeded, Result($"code{i}"), false);
+            }
+
+            for (var i = 0; i < 8; i++)
+            {
+                Read(i, 5000);
+            }
+
+            Assert.That(Journal.Entries.Where(e => e.Tool == "execute_csharp").Select(e => e.RequestId), Is.EqualTo(new[] { "code0", "code1", "code2", "code3" }));
+            Assert.That(((string)Journal.ReadArgs("code3")["source"]).Length, Is.EqualTo(4000), "The newest one is kept.");
+            Assert.That(Journal.ReadArgs("code0"), Is.Null);
         }
 
         private void Change(string requestId, int size = 10, bool rolledBack = false)

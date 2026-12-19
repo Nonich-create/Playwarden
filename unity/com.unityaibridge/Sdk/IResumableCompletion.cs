@@ -19,7 +19,8 @@ namespace UnityAiBridge.Sdk
         /// <summary>
         /// Called once when the agent cancels the operation, or when its time limit is over and
         /// <see cref="TryComplete"/> has just returned false. Stop here what still goes on and free what the operation holds:
-        /// nobody asks the completion again. What was already done is not rolled back.
+        /// nobody asks the completion again. What was already done is not rolled back: a <see cref="ToolException"/> thrown here
+        /// after the stop is not a failure, its message tells the agent what stays.
         /// </summary>
         void Cancel(JObject state);
     }

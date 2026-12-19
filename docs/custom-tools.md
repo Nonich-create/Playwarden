@@ -31,6 +31,8 @@
 | `Modes` | `Any` | `Edit`, `Play` или `Any` |
 | `Destructive` | `false` | клиент может спросить пользователя |
 | `UsesUndo` | `true` | `false`, если Undo не отменит работу: перекомпиляция, Play Mode. Тогда нет группы Undo, и `undo_operation` не считает вызов изменением |
+| `SupportsDryRun` | `false` | инструмент можно вызвать на пробу: мост выполнит его и сразу вернёт всё через Undo. См. «Пробный прогон и пакет» |
+| `AllowInBatch` | `true` | `false`, если инструмент ждёт (`CompleteWhen`) или требует отдельной команды. Тогда `execute_batch` отклонит его до первого шага |
 | `Version` | `"1.0"` | версия инструмента в списке |
 
 Уровни `AccessLevel`: `ReadOnly, SceneWrite, AssetWrite, ScriptWrite, ProjectSettingsWrite, PackageManagement, BuildExecution,
@@ -70,12 +72,14 @@ throw new ToolException(ToolErrorCodes.InvalidArguments, "'radius' must be posit
 | `RequestId` | идентификатор вызова |
 | `CancellationToken` | отмена; проверяйте в циклах |
 | `ReportProgress(float, string)` | прогресс от 0 до 1 |
+| `IsDryRun` | это пробный прогон: всё, что вы сделаете, будет сразу отменено |
 | `Objects` (`IObjectResolver`) | `Resolve<T>(reference)` по `id`, пути, пути ассета, GlobalObjectId; `GetId(object)` |
 | `Properties` (`IPropertyAccessor`) | `Read(target, path, depth)`, `Write(target, path, value)` по сериализованным полям |
 | `Members` (`IMemberAccessor`) | `Read(target, path)` и `Write(target, path, value)` по полям и свойствам живого объекта, в том числе закрытым и несериализуемым: `inventory.items[0].count`. Сбой геттера возвращается как значение, запись в ассет отклоняется. Для инструментов Play Mode |
 | `Types` (`ITypeResolver`) | `Resolve(name, baseType)`: тип по короткому или полному имени |
 | `Files` (`IFileJournal`) | `Backup(path)` до изменения, перемещения или удаления файла либо папки целиком, `RegisterCreated(path)` для нового, `RegisterCopy(source, destination)` до копирования или перемещения, `KeepOnUndo(path)` после них, если в файл попадёт и чужая работа: при отмене она останется копией |
 | `Demand(AccessLevel)` | уровень доступа, который нужен только при некоторых аргументах (например `ScriptWrite` для `.cs`); вызывайте до первого изменения. Отказ `ACCESS_DENIED` называет переключатель. Уровень пишется в журнал, отмена его тоже требует |
+| `ReportChange(target, before, after)` | подпись к истории (`get_operation_history`) для того, чего Unity не показывает: у удалённого объекта нет имени. `target` — путь сцены или ассета, `before` — как было (`null`: объекта не было, он «создан»), `after` — как стало (`null`: объекта больше нет, он «удалён»). Вызывайте в главном потоке до изменения, по разу на объект. Остальное история соберёт сама из Undo, событий Unity и копий файлов |
 | `Prefabs` (`IPrefabEditor`) | `Edit(target)`: вызывайте для каждого объекта или компонента перед изменением, если инструмент должен работать и в префабе. Возвращает объект, который нужно менять; для сцены — тот же. Файл сохраняется, когда инструмент успешен, и отбрасывается при ошибке. Работает и внутри `CompleteWhen`. `Check(path)` — те же проверки файла без копии и загрузки: для инструмента, который сначала ждёт |
 
 Ссылка на содержимое префаба: `Assets/E.prefab#/E/Weapon[1]#Type[n]`. `context.Objects.Resolve<T>` принимает её, как любую другую.
@@ -90,6 +94,17 @@ throw new ToolException(ToolErrorCodes.InvalidArguments, "'radius' must be posit
 Закончите запись файлов до конца команды. Мост запоминает их вид, когда команда закончилась. То, что записано позже,
 выглядит для `undo_operation` как чужое изменение.
 `RegisterCreated` принимает и папку. Файлы в ней тоже регистрируйте: иначе отмена сочтёт их чужими и откажет.
+
+## Пробный прогон и пакет
+
+`SupportsDryRun = true` можно объявить, только если инструмент с уровнем `SceneWrite` делает всё через Undo: `UsesUndo = true`, метод не
+возвращает `Task`, своего параметра `dryRun` нет. Иначе инструмент не регистрируется. Не объявляйте его, если инструмент
+меняет файлы, настройки, окна или свои статические поля: этого Undo не вернёт. Обращение к `context.Files` в пробном прогоне — ошибка.
+Код с `[ExecuteAlways]`, `OnValidate` и колбэки редактора в пробном прогоне выполняются, их побочные действия остаются.
+
+В пакете (`execute_batch`) инструмент работает как обычно: свой `ToolContext`, свой уровень и `Demand`. Отличия: `RequestId` — общий для
+всех шагов, а `CompleteWhen` невозможен. Инструменту, который может его вернуть, ставьте `AllowInBatch = false`: без него операция
+получит `Cancel`, а шаг — ошибку. `Destructive` инструменты и методы с `Task` в пакет не берутся.
 
 ## Долгая операция
 
@@ -116,6 +131,7 @@ public sealed class WaitForFlag : IResumableCompletion
 - `TryComplete` возвращает окончательный итог: снова вернуть `CompleteWhen` нельзя. `true` с `result = null` — успех без данных.
 - Истёк срок — мост вызывает `Cancel`, и команда кончается с `TOOL_FAILED`. Прерывайте в `Cancel` то, что начали: иначе оно пойдёт
   дальше без присмотра и помешает следующему вызову. Исключение из `Cancel` попадает в текст ошибки и не скрывает сам срок.
+  `ToolException` сбоем не считается: её текст говорит агенту, что уже сделано и остаётся.
 - Сбой, срок и отмена не откатывают то, что инструмент сделал раньше. Откатывается только группа Undo последней, упавшей
   попытки `TryComplete`. Если что-то осталось, ошибка говорит об этом и советует `undo_operation`.
 - Не запускайте работу из `EditorApplication.delayCall`: в свёрнутом редакторе он может не сработать. Используйте `EditorApplication.update`.

@@ -61,6 +61,19 @@ namespace UnityAiBridge.Sdk
         /// </summary>
         public bool UsesUndo { get; set; } = true;
 
+        /// <summary>
+        /// The agent may ask for a dry run: the tool does its work, the answer is taken, and then the bridge reverts everything through Undo.
+        /// Only for a tool that changes nothing but objects of open scenes, all of it through Undo, and that returns its result at once:
+        /// no files, no assets, no settings, no <c>Task</c>. The server gives it the argument <c>dryRun</c>; the tool must not have one itself.
+        /// </summary>
+        public bool SupportsDryRun { get; set; }
+
+        /// <summary>
+        /// False for a tool that cannot be a step of <c>execute_batch</c>: it may return <see cref="ToolResult.CompleteWhen{T}"/>, or it needs
+        /// a command of its own. Tools that are <see cref="Destructive"/> or return a <c>Task</c> are never a step.
+        /// </summary>
+        public bool AllowInBatch { get; set; } = true;
+
         public string Version { get; set; } = "1.0";
     }
 }

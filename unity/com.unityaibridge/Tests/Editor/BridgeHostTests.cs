@@ -34,9 +34,7 @@ namespace UnityAiBridge.Editor.Tests
         [SetUp]
         public void SetUp()
         {
-            EditorPrefs.DeleteKey(PrefsKey);
-            SessionState.EraseString(CompletionsKey);
-            GateCompletion.Reset();
+            Clean();
             _directory = Path.Combine(Path.GetTempPath(), "UnityAiBridge.tests", Path.GetRandomFileName());
             _host = CreateHost();
             _host.Start();
@@ -54,8 +52,15 @@ namespace UnityAiBridge.Editor.Tests
             }
 
             Directory.Delete(_directory, true);
+            Clean();
+        }
+
+        private static void Clean()
+        {
             EditorPrefs.DeleteKey(PrefsKey);
+            EditorPrefs.DeleteKey(PrefsKey + ".stopped");
             SessionState.EraseString(CompletionsKey);
+            SessionState.EraseBool(CompletionsKey + ".disconnected");
             GateCompletion.Reset();
         }
 
@@ -180,6 +185,216 @@ namespace UnityAiBridge.Editor.Tests
         }
 
         [Test]
+        public void Emergency_stop_is_answered_by_the_network_thread_for_every_call_and_is_told_to_everybody()
+        {
+            var info = ReadFile();
+            using var client = TestClient.Enter(info.Port, info.Token);
+
+            var dropped = _host.EmergencyStop("test");
+
+            Assert.That(dropped, Is.Zero);
+            Assert.That(client.Receive<EventMessage>().State, Is.EqualTo(EditorState.Stopped));
+            Assert.That(ReadFile().State, Is.EqualTo(EditorState.Stopped));
+            Assert.That(ReadFile().Port, Is.EqualTo(info.Port), "The port stays open to give the answer.");
+            // The main thread runs no update from here on. A call of a tool, of a tool that only the server asks for, with a bad id,
+            // and with an unknown name: all of them get the same answer.
+            foreach (var call in new[]
+            {
+                Call("r1", "Double", new JObject { ["value"] = 1 }),
+                Call("r2", "get_compile_references"),
+                Call("../r3", "Double"),
+                Call("r4", "NoSuchTool"),
+                Call("r1", "Double", new JObject { ["value"] = 1 })
+            })
+            {
+                client.Send(call);
+                var result = client.Receive<ResultMessage>();
+                Assert.That(result.Ok, Is.False);
+                Assert.That(result.Error.Code, Is.EqualTo(ErrorCodes.AgentStopped), call.RequestId);
+                Assert.That(result.Error.Hint, Does.Contain("Window > Unity AI Bridge"));
+            }
+
+            client.Send(new ListToolsMessage());
+            Assert.That(client.Receive<ToolListMessage>().Tools, Is.Not.Empty, "The list of tools is not a command.");
+            client.Send(new PingMessage());
+            Assert.That(client.Receive<PongMessage>().State, Is.EqualTo(EditorState.Stopped));
+            using var late = new TestClient(info.Port);
+            late.Hello(info.Token);
+            Assert.That(late.Receive<WelcomeMessage>().State, Is.EqualTo(EditorState.Stopped), "Whoever connects after the stop learns it from the welcome.");
+            Assert.That(_host.Journal.Entries, Is.Empty, "A refused call is not a command.");
+            Assert.That(_host.Snapshot().RefusedWhileStopped, Is.EqualTo(5));
+        }
+
+        [Test]
+        public async Task Start_lifts_the_stop_and_calls_run_again()
+        {
+            var info = ReadFile();
+            using (var client = TestClient.Enter(info.Port, info.Token))
+            {
+                _host.EmergencyStop("test");
+                Assert.That(client.Receive<EventMessage>().State, Is.EqualTo(EditorState.Stopped));
+
+                _host.Resume();
+
+                Assert.That(client.Receive<EventMessage>().State, Is.EqualTo(EditorState.Ready));
+                Assert.That(ReadFile().State, Is.EqualTo(EditorState.Ready));
+            }
+
+            await RunClient(client =>
+            {
+                client.Send(Call("r1", "Double", new JObject { ["value"] = 4 }));
+                Assert.That((int)client.Receive<ResultMessage>().Data["value"], Is.EqualTo(8));
+            });
+        }
+
+        [Test]
+        public void Stop_is_there_after_a_reload_and_in_the_next_run_of_the_editor()
+        {
+            _host.EmergencyStop("test");
+            Stop(EditorState.Reloading);
+
+            // The next domain, or the next run of the editor, makes a new policy of the same settings.
+            _host = CreateHost();
+            _host.Start();
+            _stopped = false;
+
+            var info = ReadFile();
+            Assert.That(info.State, Is.EqualTo(EditorState.Stopped));
+            Assert.That(info.Port, Is.Not.Zero);
+            using var client = new TestClient(info.Port);
+            client.Hello(info.Token);
+            Assert.That(client.Receive<WelcomeMessage>().State, Is.EqualTo(EditorState.Stopped));
+            client.Send(Call("r1", "Double", new JObject { ["value"] = 1 }));
+            Assert.That(client.Receive<ResultMessage>().Error.Code, Is.EqualTo(ErrorCodes.AgentStopped));
+            Assert.That(_host.Snapshot().Stopped, Is.True);
+        }
+
+        [Test]
+        public void Disconnect_closes_the_sessions_the_port_and_the_file_and_connect_opens_a_new_port()
+        {
+            var before = ReadFile();
+            using var client = TestClient.Enter(before.Port, before.Token);
+            Assert.That(_host.Snapshot().Clients.Select(c => c.Name), Is.EqualTo(new[] { "test s1" }));
+
+            _host.Disconnect();
+
+            while (client.Receive() != null)
+            {
+            }
+
+            Assert.That(File.Exists(Path.Combine(_directory, ProjectIdentity.InstanceId + ".json")), Is.False, "Servers do not look for an editor that is closed.");
+            Assert.That(_host.IsConnected, Is.False);
+            Assert.That(_host.Snapshot().Address, Is.Empty);
+            Assert.That(_host.Snapshot().Clients, Is.Empty);
+            Assert.Throws<System.Net.Sockets.SocketException>(() => new TestClient(before.Port));
+
+            _host.Connect();
+
+            var after = ReadFile();
+            Assert.That(_host.IsConnected, Is.True);
+            Assert.That(after.State, Is.EqualTo(EditorState.Ready));
+            Assert.That(after.Token, Is.Not.EqualTo(before.Token));
+            Assert.That(_host.Snapshot().Address, Is.EqualTo($"127.0.0.1:{after.Port}"));
+            TestClient.Enter(after.Port, after.Token).Dispose();
+        }
+
+        [Test]
+        public void Reconnect_drops_the_clients_and_gives_a_new_port()
+        {
+            var before = ReadFile();
+            using var client = TestClient.Enter(before.Port, before.Token);
+
+            _host.Reconnect();
+
+            while (client.Receive() != null)
+            {
+            }
+
+            var after = ReadFile();
+            Assert.That(after.Token, Is.Not.EqualTo(before.Token));
+            TestClient.Enter(after.Port, after.Token).Dispose();
+        }
+
+        [Test]
+        public void Closed_port_stays_closed_when_the_scripts_are_reloaded()
+        {
+            _host.Disconnect();
+            Stop(EditorState.Reloading);
+
+            _host = CreateHost();
+            _host.Start();
+            _stopped = false;
+
+            Assert.That(_host.IsConnected, Is.False);
+            Assert.That(File.Exists(Path.Combine(_directory, ProjectIdentity.InstanceId + ".json")), Is.False, "The file of the reload that promised the port is gone.");
+
+            _host.Connect();
+            Stop(EditorState.Reloading);
+            _host = CreateHost();
+            _host.Start();
+            _stopped = false;
+
+            Assert.That(_host.IsConnected, Is.True, "Connect opened it for good.");
+        }
+
+        [Test]
+        public void Start_opens_a_closed_port_and_the_stop_stays_until_it()
+        {
+            _host.EmergencyStop("test");
+            _host.Disconnect();
+            _host.Connect();
+
+            Assert.That(ReadFile().State, Is.EqualTo(EditorState.Stopped), "Connect does not lift the stop.");
+
+            _host.Disconnect();
+            _host.Resume();
+
+            Assert.That(_host.IsConnected, Is.True);
+            Assert.That(_host.IsStopped, Is.False);
+            Assert.That(ReadFile().State, Is.EqualTo(EditorState.Ready));
+        }
+
+        [Test]
+        public void Looking_for_tools_again_tells_the_clients_and_changes_the_list_and_the_calls()
+        {
+            var info = ReadFile();
+            using var client = TestClient.Enter(info.Port, info.Token);
+            var tools = new[] { nameof(Methods.Double), nameof(Methods.Triple) }.Select(name => ToolTestHelper.Candidate(typeof(Methods), name));
+
+            var count = _host.RefreshTools(() => ToolRegistry.Build(tools));
+
+            Assert.That(count, Is.EqualTo(2));
+            Assert.That(client.Receive<EventMessage>().Type, Is.EqualTo(EventTypes.ToolsChanged));
+            client.Send(new ListToolsMessage());
+            Assert.That(client.Receive<ToolListMessage>().Tools.Select(t => t.Name), Is.EqualTo(new[] { "Double", "Triple" }));
+            client.Send(Call("r1", "Block"));
+            Assert.That(client.Receive<ResultMessage>().Error.Code, Is.EqualTo(ErrorCodes.InvalidArguments), "A tool that is gone is not called.");
+            Assert.That(_host.Registry.Tools.Select(t => t.Name), Is.EqualTo(new[] { "Double", "Triple" }));
+        }
+
+        [Test]
+        public void Snapshot_tells_what_the_window_shows()
+        {
+            var info = ReadFile();
+            using var client = TestClient.Enter(info.Port, info.Token);
+            client.Send(Call("r1", "Double", new JObject { ["value"] = 1 }));
+            client.Send(Call("r2", "Double", new JObject { ["value"] = 1 }));
+            client.Send(new PingMessage());
+            client.Receive<PongMessage>(); // the two commands before it are in the queue by now
+
+            var snapshot = _host.Snapshot();
+
+            Assert.That(snapshot.Connected, Is.True);
+            Assert.That(snapshot.InstanceId, Is.EqualTo(ProjectIdentity.InstanceId));
+            Assert.That(snapshot.Address, Is.EqualTo($"127.0.0.1:{info.Port}"));
+            Assert.That(snapshot.State, Is.EqualTo(EditorState.Ready));
+            Assert.That(snapshot.Stopped, Is.False);
+            Assert.That(snapshot.Commands.Queued.Select(c => (c.RequestId, c.Tool, c.Client)), Is.EqualTo(new[] { ("r1", "Double", "test s1"), ("r2", "Double", "test s1") }));
+            Assert.That(snapshot.Clients.Single().Calls, Is.EqualTo(2));
+            Assert.That(snapshot.Clients.Single().ConnectedAt, Is.EqualTo(DateTime.UtcNow).Within(TimeSpan.FromMinutes(1)));
+        }
+
+        [Test]
         public void Closing_the_editor_removes_the_file()
         {
             Stop(EditorState.ShuttingDown);
@@ -247,6 +462,7 @@ namespace UnityAiBridge.Editor.Tests
             var entry = _host.Journal.Entries.Single();
             Assert.That(entry.RequestId, Is.EqualTo("r1"));
             Assert.That(entry.EditorSessionId, Is.EqualTo(EditorSession.Id));
+            Assert.That(entry.Client, Is.EqualTo("test s1"), "The history tells which client sent the command.");
             Assert.That(File.Exists(Path.Combine(_directory, "data", "journal.jsonl")), Is.True);
         }
 
@@ -427,6 +643,8 @@ namespace UnityAiBridge.Editor.Tests
             public static ManualResetEventSlim Release;
 
             public static object Double(int value) => new { Value = value * 2 };
+
+            public static object Triple(int value) => new { Value = value * 3 };
 
             public static ToolResult Block()
             {

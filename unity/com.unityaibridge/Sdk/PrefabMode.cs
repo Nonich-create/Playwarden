@@ -3,10 +3,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using UnityAiBridge.Sdk;
 using UnityEditor.SceneManagement;
 
-namespace UnityAiBridge.Tools
+namespace UnityAiBridge.Sdk
 {
     /// <summary>
     /// The prefab that the user has open in Prefab Mode. What is not saved there is in no file, and when Unity has to close it,

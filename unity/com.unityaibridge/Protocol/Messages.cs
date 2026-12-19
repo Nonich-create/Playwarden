@@ -81,6 +81,9 @@ namespace UnityAiBridge.Protocol
 
         public bool Destructive { get; set; }
 
+        /// <summary>The tool accepts <see cref="CallMessage.DryRun"/>.</summary>
+        public bool SupportsDryRun { get; set; }
+
         public string Version { get; set; } = "";
     }
 
@@ -95,6 +98,9 @@ namespace UnityAiBridge.Protocol
         public string Tool { get; set; } = "";
 
         public JObject Args { get; set; } = new JObject();
+
+        /// <summary>Only try the call: everything that it does is reverted before the answer.</summary>
+        public bool DryRun { get; set; }
 
         [JsonProperty(Required = Required.Always)]
         public int TimeoutMs { get; set; }
@@ -122,6 +128,7 @@ namespace UnityAiBridge.Protocol
         [JsonProperty(Required = Required.Always)]
         public bool Ok { get; set; }
 
+        /// <summary>Also next to an error, when the tool can tell more about the failure, such as a batch about its steps.</summary>
         public JToken? Data { get; set; }
 
         public List<ImageData>? Images { get; set; }
@@ -133,6 +140,9 @@ namespace UnityAiBridge.Protocol
 
         /// <summary>The change outlives Play Mode.</summary>
         public bool Persistent { get; set; }
+
+        /// <summary>The command was only tried, and what it did is reverted.</summary>
+        public bool DryRun { get; set; }
     }
 
     public sealed class ImageData

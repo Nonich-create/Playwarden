@@ -12,7 +12,7 @@ namespace UnityAiBridge.Editor.Tests
     /// <summary>An agent calls what a description, an error or a hint names, so the name must be the one of a tool.</summary>
     public class ToolTextTests
     {
-        private static readonly string[] ToolsOfTheServer = { "get_editor_status", "select_unity_instance", "get_operation", "cancel_operation" };
+        private static readonly string[] ToolsOfTheServer = { "get_editor_status", "select_unity_instance", "get_operation", "cancel_operation", "execute_csharp" };
 
         // Examples in comments.
         private static readonly string[] OtherWords = { "tree_count", "generate_forest" };

@@ -16,7 +16,7 @@ namespace UnityAiBridge.Editor.Connection
     internal sealed class BridgeListener
     {
         private readonly Func<WelcomeMessage> _welcome;
-        private readonly Action<BridgeMessage, Action<BridgeMessage>> _handle;
+        private readonly Action<BridgeMessage, Action<BridgeMessage>, string> _handle;
         private readonly int _handshakeTimeoutMs;
         private readonly TcpListener _listener = new TcpListener(IPAddress.Loopback, 0);
         private readonly Thread _accepting;
@@ -32,6 +32,19 @@ namespace UnityAiBridge.Editor.Connection
         public BridgeListener(
             Func<WelcomeMessage> welcome,
             Action<BridgeMessage, Action<BridgeMessage>> handle,
+            int handshakeTimeoutMs = ClientSession.DefaultHandshakeTimeoutMs)
+            : this(welcome, (message, send, _) => handle(message, send), handshakeTimeoutMs)
+        {
+        }
+
+        /// <param name="welcome">Describes the editor to a new client. Called on a background thread.</param>
+        /// <param name="handle">
+        /// Gets messages, the way to answer them and the name of the client on background threads and must not block them.
+        /// </param>
+        /// <param name="handshakeTimeoutMs">How long a client may take to send <c>hello</c>.</param>
+        public BridgeListener(
+            Func<WelcomeMessage> welcome,
+            Action<BridgeMessage, Action<BridgeMessage>, string> handle,
             int handshakeTimeoutMs = ClientSession.DefaultHandshakeTimeoutMs)
         {
             _welcome = welcome;
@@ -50,6 +63,12 @@ namespace UnityAiBridge.Editor.Connection
             _listener.Start();
             Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
             _accepting.Start();
+        }
+
+        /// <summary>The clients that have introduced themselves, the oldest first. Any thread.</summary>
+        public IReadOnlyList<ClientInfo> Clients()
+        {
+            return GetSessions().Select(s => s.Describe()).Where(c => c != null).Select(c => c!).OrderBy(c => c.ConnectedAt).ToList();
         }
 
         /// <summary>Any thread, never blocks.</summary>

@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 
 namespace UnityAiBridge.Sdk
 {
@@ -17,6 +18,9 @@ namespace UnityAiBridge.Sdk
         internal object? Data { get; }
 
         internal byte[]? Png { get; }
+
+        /// <summary>The pictures of several calls, in their order; null for a result of one call.</summary>
+        internal IReadOnlyList<byte[]>? Pictures { get; private set; }
 
         /// <summary>Set when the operation goes on after the tool method has returned.</summary>
         internal PendingCompletion? Completion { get; }
@@ -35,6 +39,12 @@ namespace UnityAiBridge.Sdk
             }
 
             return new ToolResult(data, png, null);
+        }
+
+        /// <summary>The answer of a batch, with the pictures that its steps have returned.</summary>
+        internal static ToolResult Several(object data, IReadOnlyList<byte[]> pictures)
+        {
+            return new ToolResult(data, null, null) { Pictures = pictures };
         }
 
         /// <summary>

@@ -18,6 +18,8 @@ namespace UnityAiBridge.Editor.Registry
         // What MCP clients accept.
         private static readonly Regex ValidName = new Regex("^[a-zA-Z0-9_-]{1,64}$");
 
+        private const string DryRunParameter = "dryRun";
+
         private static volatile ToolRegistry? _current;
 
         private readonly Dictionary<string, ToolDefinition> _byName;
@@ -84,11 +86,18 @@ namespace UnityAiBridge.Editor.Registry
             }
         }
 
+        /// <summary>Looks for the tools of the loaded assemblies again and makes the result the current registry. Main thread.</summary>
+        public static ToolRegistry Rebuild()
+        {
+            _current = Build(TypeCache.GetMethodsWithAttribute<BridgeToolAttribute>()
+                .Select(m => (m, m.GetCustomAttribute<BridgeToolAttribute>())));
+            return _current;
+        }
+
         private static void Load()
         {
             EditorApplication.update -= Load;
-            _current = Build(TypeCache.GetMethodsWithAttribute<BridgeToolAttribute>()
-                .Select(m => (m, m.GetCustomAttribute<BridgeToolAttribute>())));
+            Rebuild();
             Loaded?.Invoke();
         }
 
@@ -105,7 +114,30 @@ namespace UnityAiBridge.Editor.Registry
             }
 
             CheckReturnType(method.ReturnType);
-            return new ToolDefinition(attribute, method, method.GetParameters().Select(CreateParameter).ToList());
+            var tool = new ToolDefinition(attribute, method, method.GetParameters().Select(CreateParameter).ToList());
+            CheckDryRun(tool);
+            return tool;
+        }
+
+        // What a dry run does is reverted through the Undo group of the call, at once. The argument belongs to the server.
+        private static void CheckDryRun(ToolDefinition tool)
+        {
+            if (!tool.SupportsDryRun)
+            {
+                return;
+            }
+
+            if (!tool.UsesUndo || tool.IsAsync || tool.Access != AccessLevel.SceneWrite)
+            {
+                throw new NotSupportedException(
+                    "SupportsDryRun is only for a tool with the access level SceneWrite that uses Undo and does not return a Task.");
+            }
+
+            if (tool.Parameters.Any(p => !p.Injected && string.Equals(p.Name, DryRunParameter, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new NotSupportedException(
+                    $"a tool with SupportsDryRun gets the argument '{DryRunParameter}' from the server and must not have such a parameter. Read ToolContext.IsDryRun.");
+            }
         }
 
         private static ToolParameter CreateParameter(ParameterInfo parameter)
@@ -130,7 +162,8 @@ namespace UnityAiBridge.Editor.Registry
                 parameter.GetCustomAttribute<ToolParamAttribute>()?.Description,
                 injected,
                 !injected && !parameter.HasDefaultValue && Nullable.GetUnderlyingType(type) == null,
-                parameter.HasDefaultValue ? GetDefault(parameter) : null);
+                parameter.HasDefaultValue ? GetDefault(parameter) : null,
+                !parameter.IsDefined(typeof(NotInJournalAttribute)));
         }
 
         private static object? GetDefault(ParameterInfo parameter)

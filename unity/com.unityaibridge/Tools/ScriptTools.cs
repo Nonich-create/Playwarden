@@ -166,21 +166,31 @@ namespace UnityAiBridge.Tools
 
         [BridgeTool(
             "attach_script",
-            "Adds the component of a script file to an object, also in a prefab file (Assets/Enemy.prefab#/Enemy/Weapon). When the script has not been compiled yet, "
-            + "it starts the compilation, which needs the ScriptWrite access level, and waits for it, also across the reload of the scripts, then adds the component; "
+            "Adds the component of a script file to an object, also in a prefab file (Assets/Enemy.prefab#/Enemy/Weapon). A file that Unity does not know yet, "
+            + "because it was written with other tools, is imported first. When the script has not been compiled yet, it starts the compilation, "
+            + "which needs the ScriptWrite access level, and waits for it, also across the reload of the scripts, then adds the component; "
             + "when the code does not compile, it fails with the errors. The class must be a MonoBehaviour in a file of the same name. "
             + "undo_operation removes the component.",
-            Category = Category, Modes = ToolModes.Edit)]
+            Category = Category, Modes = ToolModes.Edit, AllowInBatch = false)]
         public static ToolResult AttachScript(
             ToolContext context,
             [ToolParam("Id or scene path of the object, or its place inside of a prefab file.")] string target,
             [ToolParam("The path of the script file, such as Assets/Scripts/Health.cs, or its guid.")] string script)
         {
-            var path = ResolveScript(context, script);
             var found = context.Objects.Resolve<GameObject>(target);
+            var file = FindNotImported(script);
+            if (file != null)
+            {
+                // Everything is checked before. The import itself is nothing to undo: Unity would do it at its next look at the disk.
+                SceneAccess.RequireEditable(context, found, target);
+                context.Demand(AccessLevel.ScriptWrite);
+                Import(file);
+            }
+
+            var path = ResolveScript(context, script);
             var type = ScriptClass(path);
-            // The errors that keep the class away may be fixed by now, in any file.
-            var compile = IsOutdated(path) || (type == null && HasErrors());
+            // The errors that keep the class away may be fixed by now, in any file. A copied file may be older than the last compilation.
+            var compile = file != null || IsOutdated(path) || (type == null && HasErrors());
             if (!compile && !IsBusy())
             {
                 return type == null ? throw NoClass(path)
@@ -355,6 +365,22 @@ namespace UnityAiBridge.Tools
             }
 
             return path;
+        }
+
+        // A script that an agent has written with other tools than those of the bridge is on the disk, and Unity learns of it only when it looks there.
+        // Null when Unity knows the file, or when there is none that it would import.
+        private static string? FindNotImported(string script)
+        {
+            var text = (script ?? "").Trim().Replace('\\', '/');
+            if ((!text.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) && !text.StartsWith("Packages/", StringComparison.OrdinalIgnoreCase))
+                || !text.EndsWith(".cs", StringComparison.Ordinal)
+                || AssetDatabase.AssetPathToGUID(text, AssetPathToGUIDOptions.OnlyExistingAssets).Length > 0)
+            {
+                return null;
+            }
+
+            var path = AssetPaths.Normalize(text);
+            return AssetPaths.IsInProject(path) && File.Exists(AssetPaths.FullPath(path)) ? path : null;
         }
 
         /// <summary>The assembly of the file is older than the file: it was changed, or never compiled. After a failed compilation it stays old.</summary>

@@ -5,6 +5,7 @@ using System.IO;
 using System.Threading;
 using UnityAiBridge.Editor.Connection;
 using UnityAiBridge.Editor.Dispatching;
+using UnityAiBridge.Editor.History;
 using UnityAiBridge.Editor.Journal;
 using UnityAiBridge.Editor.Registry;
 using UnityAiBridge.Editor.Security;
@@ -25,9 +26,21 @@ namespace UnityAiBridge.Editor
         private static Action? _signalTick;
         private static Timer? _startPulse;
         private static BridgeHost? _host;
+        private static bool _mayRun;
+        private static bool _hooked;
 
         /// <summary>Undoes the commands of the running bridge; null when it does not run.</summary>
         internal static OperationUndo? Undo => _host == null ? null : new OperationUndo(_host.Journal, _host.Files, AccessPolicy.Current);
+
+        /// <summary>The record of the commands of the running bridge; null when it does not run.</summary>
+        internal static CommandJournal? Journal => _host?.Journal;
+        internal static ChangeFeed? Feed => _host?.Feed;
+
+        /// <summary>The checkpoints of the project; null when the bridge does not run.</summary>
+        internal static CheckpointService? Checkpoints => _host?.Checkpoints;
+
+        /// <summary>The running bridge; null when it does not run, for example because its start failed.</summary>
+        internal static BridgeHost? Host => _host;
 
         internal static void RefreshState()
         {
@@ -49,6 +62,7 @@ namespace UnityAiBridge.Editor
                 return;
             }
 
+            _mayRun = true;
             _signalTick = EditorStateTracker.FindSignalTick();
             if (_signalTick == null)
             {
@@ -64,6 +78,26 @@ namespace UnityAiBridge.Editor
         private static void Start()
         {
             _startPulse?.Dispose();
+            TryBegin();
+        }
+
+        /// <summary>
+        /// Starts the bridge when it does not run, for the Start button of the window: its first start may have failed, and the
+        /// reason is in the console. Main thread.
+        /// </summary>
+        /// <returns>True when the bridge runs.</returns>
+        internal static bool TryBegin()
+        {
+            if (_host != null)
+            {
+                return true;
+            }
+
+            if (!_mayRun || ToolRegistry.Current == null)
+            {
+                return false;
+            }
+
             var file = new InstanceFile(InstanceInfo.Directory, ProjectIdentity.InstanceId);
             var data = Path.Combine(ProjectIdentity.ProjectPath, "Library", "UnityAiBridge");
             _host = TryStart(
@@ -72,12 +106,19 @@ namespace UnityAiBridge.Editor
                 file);
             if (_host == null)
             {
-                return;
+                return false;
             }
 
             EditorApplication.update += _host.Update;
-            AssemblyReloadEvents.beforeAssemblyReload += () => Stop(EditorState.Reloading);
-            EditorApplication.quitting += () => Stop(EditorState.ShuttingDown);
+            if (!_hooked)
+            {
+                _hooked = true;
+                AssemblyReloadEvents.beforeAssemblyReload += () => Stop(EditorState.Reloading);
+                EditorApplication.quitting += () => Stop(EditorState.ShuttingDown);
+            }
+
+            BridgeActivity.Touch();
+            return true;
         }
 
         /// <returns>Null when the bridge has not started. The reason is in the console then.</returns>
@@ -114,6 +155,7 @@ namespace UnityAiBridge.Editor
                 EditorApplication.update -= _host.Update;
                 _host.Stop(reason);
                 _host = null;
+                BridgeActivity.Touch();
             }
         }
     }

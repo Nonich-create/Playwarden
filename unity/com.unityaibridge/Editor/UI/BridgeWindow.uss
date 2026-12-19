@@ -1,0 +1,244 @@
+/* Colors that belong to a skin sit under .bridge-dark and .bridge-light, which the window sets on its root. */
+
+.bridge-root {
+    flex-grow: 1;
+    padding: 6px;
+}
+
+.button-row {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.button-row > Button {
+    margin: 2px;
+    padding: 3px 8px;
+}
+
+.gap {
+    width: 10px;
+}
+
+.primary {
+    -unity-font-style: bold;
+}
+
+.danger {
+    -unity-font-style: bold;
+    color: rgb(255, 255, 255);
+    background-color: rgb(176, 42, 42);
+    border-color: rgb(120, 20, 20);
+}
+
+.danger:hover {
+    background-color: rgb(205, 55, 55);
+}
+
+.danger:disabled {
+    opacity: 0.45;
+}
+
+.status-line {
+    margin: 2px 4px 4px 4px;
+    white-space: normal;
+}
+
+.banner {
+    display: none;
+    margin: 0 0 6px 0;
+    padding: 6px 8px;
+    border-width: 1px;
+    border-radius: 3px;
+}
+
+.banner-title {
+    -unity-font-style: bold;
+    font-size: 14px;
+    white-space: normal;
+}
+
+.banner-text {
+    white-space: normal;
+    margin-top: 2px;
+}
+
+.tab-bar {
+    flex-direction: row;
+    margin-top: 4px;
+    border-bottom-width: 1px;
+}
+
+.tab {
+    flex-grow: 1;
+    margin: 0;
+    border-radius: 0;
+    border-bottom-width: 0;
+}
+
+.tab.selected {
+    -unity-font-style: bold;
+}
+
+.page {
+    flex-grow: 1;
+    padding-top: 4px;
+}
+
+.page-scroll {
+    flex-grow: 1;
+}
+
+.section-title {
+    -unity-font-style: bold;
+    font-size: 13px;
+    margin: 8px 0 3px 2px;
+}
+
+.card {
+    padding: 4px 6px;
+    border-width: 1px;
+    border-radius: 3px;
+}
+
+.row {
+    flex-direction: row;
+    margin: 1px 0;
+}
+
+.row .key {
+    width: 120px;
+    min-width: 120px;
+    opacity: 0.75;
+}
+
+.row .value {
+    flex-grow: 1;
+    flex-shrink: 1;
+    white-space: normal;
+}
+
+.line {
+    white-space: normal;
+    margin: 1px 0;
+}
+
+.muted {
+    opacity: 0.7;
+}
+
+.history-item {
+    margin: 0 0 4px 0;
+    padding: 4px 6px;
+    border-width: 1px;
+    border-radius: 3px;
+}
+
+.history-head {
+    flex-direction: row;
+    align-items: center;
+}
+
+.history-title {
+    flex-grow: 1;
+    flex-shrink: 1;
+    -unity-font-style: bold;
+    white-space: normal;
+}
+
+.history-summary {
+    white-space: normal;
+}
+
+.name-field {
+    flex-grow: 1;
+    min-width: 160px;
+}
+
+/* The code of an agent: as it was sent, with its line breaks and indents. */
+.code {
+    white-space: pre-wrap;
+    margin: 2px 0;
+}
+
+/* Dark skin */
+
+.bridge-dark .card,
+.bridge-dark .history-item {
+    background-color: rgba(255, 255, 255, 0.05);
+    border-color: rgba(255, 255, 255, 0.18);
+}
+
+.bridge-dark .tab-bar {
+    border-bottom-color: rgba(255, 255, 255, 0.25);
+}
+
+.bridge-dark .tab.selected {
+    background-color: rgb(70, 96, 124);
+    color: rgb(255, 255, 255);
+}
+
+.bridge-dark .banner-stopped {
+    background-color: rgb(96, 28, 28);
+    border-color: rgb(214, 80, 80);
+    color: rgb(255, 235, 232);
+}
+
+.bridge-dark .banner-closed {
+    background-color: rgb(84, 68, 20);
+    border-color: rgb(206, 170, 60);
+    color: rgb(255, 244, 214);
+}
+
+.bridge-dark .good {
+    color: rgb(128, 206, 128);
+}
+
+.bridge-dark .bad {
+    color: rgb(255, 128, 118);
+}
+
+.bridge-dark .warn {
+    color: rgb(236, 196, 92);
+}
+
+/* Light skin */
+
+.bridge-light .card,
+.bridge-light .history-item {
+    background-color: rgba(0, 0, 0, 0.04);
+    border-color: rgba(0, 0, 0, 0.25);
+}
+
+.bridge-light .tab-bar {
+    border-bottom-color: rgba(0, 0, 0, 0.35);
+}
+
+.bridge-light .tab.selected {
+    background-color: rgb(150, 190, 230);
+    color: rgb(0, 0, 0);
+}
+
+.bridge-light .banner-stopped {
+    background-color: rgb(255, 222, 216);
+    border-color: rgb(190, 50, 45);
+    color: rgb(86, 12, 10);
+}
+
+.bridge-light .banner-closed {
+    background-color: rgb(255, 240, 200);
+    border-color: rgb(176, 130, 20);
+    color: rgb(70, 48, 0);
+}
+
+.bridge-light .good {
+    color: rgb(20, 110, 30);
+}
+
+.bridge-light .bad {
+    color: rgb(176, 30, 24);
+}
+
+.bridge-light .warn {
+    color: rgb(140, 92, 0);
+}

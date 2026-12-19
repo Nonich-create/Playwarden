@@ -32,6 +32,9 @@ namespace UnityAiBridge.Editor.Objects
         private const int MaxNodes = 3000;
 
         private readonly IObjectResolver _objects;
+        private readonly int _maxItems = MaxItems;
+        private readonly int _maxText = MaxText;
+        private readonly string? _advice;
         private readonly List<string> _notes = new List<string>();
         private int _nodes;
         private int _left = MaxLength;
@@ -39,6 +42,18 @@ namespace UnityAiBridge.Editor.Objects
         public MemberJson(IObjectResolver objects)
         {
             _objects = objects;
+        }
+
+        /// <summary>For a value that does not come from a member, so that no path leads to what is left out.</summary>
+        /// <param name="maxItems">How many elements of a list are shown.</param>
+        /// <param name="maxText">How many characters of a text are shown.</param>
+        /// <param name="advice">What to do to get the rest.</param>
+        public MemberJson(IObjectResolver objects, int maxItems, int maxText, string advice)
+        {
+            _objects = objects;
+            _maxItems = maxItems;
+            _maxText = maxText;
+            _advice = advice;
         }
 
         /// <summary>Null when nothing is left out.</summary>
@@ -53,13 +68,13 @@ namespace UnityAiBridge.Editor.Objects
 
             if (++_nodes > MaxNodes)
             {
-                Note($"The value is too big: it is cut after {MaxNodes} parts. Read the parts one by one by their paths.");
+                Note($"The value is too big: it is cut after {MaxNodes} parts.", "Read the parts one by one by their paths.");
                 return JValue.CreateNull();
             }
 
             if (_left <= 0)
             {
-                Note($"The value is too big: it is cut after about {MaxLength} characters, and null stands for the rest. Read the parts one by one by their paths.");
+                Note($"The value is too big: it is cut after about {MaxLength} characters, and null stands for the rest.", "Read the parts one by one by their paths.");
                 return JValue.CreateNull();
             }
 
@@ -146,13 +161,15 @@ namespace UnityAiBridge.Editor.Objects
 
         private JToken Text(string text)
         {
-            if (text.Length <= MaxText)
+            // What is left counts too: a long text must not take the whole answer over the limit.
+            var max = Math.Min(_maxText, Math.Max(_left, MaxText));
+            if (text.Length <= max)
             {
                 return text;
             }
 
-            Note($"The first {MaxText} of {text.Length} characters of a text are shown.");
-            return text.Substring(0, MaxText);
+            Note($"The first {max} of {text.Length} characters of a text are shown.");
+            return text.Substring(0, max);
         }
 
         private JToken Reference(Object target)
@@ -178,9 +195,9 @@ namespace UnityAiBridge.Editor.Objects
             var result = new JObject();
             foreach (DictionaryEntry entry in dictionary)
             {
-                if (result.Count >= MaxItems)
+                if (result.Count >= _maxItems)
                 {
-                    Note($"The first {MaxItems} of {dictionary.Count} entries of a dictionary are shown. Read the others by their keys, such as slots[\"key\"].");
+                    Note($"The first {_maxItems} of {dictionary.Count} entries of a dictionary are shown.", "Read the others by their keys, such as slots[\"key\"].");
                     break;
                 }
 
@@ -198,9 +215,9 @@ namespace UnityAiBridge.Editor.Objects
             var count = sequence is ICollection collection ? collection.Count : -1;
             foreach (var item in sequence)
             {
-                if (items.Count >= MaxItems)
+                if (items.Count >= _maxItems)
                 {
-                    Note($"The first {MaxItems} of {(count >= 0 ? count.ToString(CultureInfo.InvariantCulture) : "more")} elements are shown. Read the others by index, such as items[{MaxItems}].");
+                    Note($"The first {_maxItems} of {(count >= 0 ? count.ToString(CultureInfo.InvariantCulture) : "more")} elements are shown.", $"Read the others by index, such as items[{_maxItems}].");
                     break;
                 }
 
@@ -231,10 +248,10 @@ namespace UnityAiBridge.Editor.Objects
             var first = grid.GetLowerBound(dimension);
             for (var i = 0; i < grid.GetLength(dimension) && _left > 0; i++)
             {
-                if (i >= MaxItems)
+                if (i >= _maxItems)
                 {
-                    Note($"The first {MaxItems} of {grid.GetLength(dimension)} elements of a dimension are shown. "
-                         + $"Read the others by an index for every dimension, such as grid[{string.Join(",", place.Select((p, d) => d == dimension ? first + i : p))}].");
+                    Note($"The first {_maxItems} of {grid.GetLength(dimension)} elements of a dimension are shown.",
+                         $"Read the others by an index for every dimension, such as grid[{string.Join(",", place.Select((p, d) => d == dimension ? first + i : p))}].");
                     break;
                 }
 
@@ -253,7 +270,7 @@ namespace UnityAiBridge.Editor.Objects
             var type = value.GetType();
             if (depth <= 0)
             {
-                Note($"Objects deeper than {MaxDepth} levels are shown by their type. Read them by a longer path.");
+                Note("Objects that lie deeper are shown by their type.", "Read them by a longer path.");
                 return new JObject { ["$type"] = type.Name };
             }
 
@@ -295,8 +312,10 @@ namespace UnityAiBridge.Editor.Objects
             }
         }
 
-        private void Note(string note)
+        private void Note(string note, string? advice = null)
         {
+            advice = _advice ?? advice;
+            note = advice == null ? note : note + " " + advice;
             if (!_notes.Contains(note))
             {
                 _notes.Add(note);

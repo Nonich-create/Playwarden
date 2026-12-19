@@ -16,7 +16,7 @@ namespace UnityAiBridge.Editor.BuiltinTools
             + "and includeLater reverts all of that too, also the work of the user. "
             + "Files that somebody else has changed since, and assets changed in the editor and not saved, are copied first, see replacedFiles. There is no redo: repeat the commands instead. "
             + "The scene may still count as not saved afterwards. Commands from before the last start of the editor cannot be undone.",
-            Category = "Editor", Destructive = true, UsesUndo = false)]
+            Category = "Editor", Destructive = true, UsesUndo = false, AllowInBatch = false)]
         public static ToolResult UndoOperation(
             [ToolParam("The requestId of the command to undo.")] string requestId,
             [ToolParam("True: also undo everything that was changed after the command.")] bool includeLater = false)

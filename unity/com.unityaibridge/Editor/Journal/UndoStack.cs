@@ -68,6 +68,27 @@ namespace UnityAiBridge.Editor.Journal
             return groups.Select((group, i) => new UndoStep(group, i < names.Count ? names[i].Trim() : "")).ToList();
         }
 
+        /// <summary>There are steps that were undone and can be redone. Unity forgets them as soon as anything new is recorded.</summary>
+        /// <returns>Null when this version of Unity does not tell.</returns>
+        public static bool? HasRedo()
+        {
+            if (Records == null)
+            {
+                return null;
+            }
+
+            Undo.FlushUndoRecordObjects();
+            var records = new List<string>();
+            Records(records, out var cursor);
+            return cursor < records.Count;
+        }
+
+        /// <summary>Something that was recorded in this group or after it can be undone. True when this version of Unity does not tell.</summary>
+        public static bool HasStepsSince(int group)
+        {
+            return Read()?.Any(s => s.Group >= group) ?? true;
+        }
+
         private static T? Find<T>(string name)
             where T : Delegate
         {

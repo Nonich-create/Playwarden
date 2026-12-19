@@ -220,6 +220,11 @@ namespace UnityAiBridge.Editor.Journal
                 completion.Cancel(operation.State);
                 scope?.Complete();
             }
+            catch (ToolException e)
+            {
+                scope?.Complete();
+                failure = " " + e.Message;
+            }
             catch (Exception e)
             {
                 scope?.Rollback();
@@ -241,6 +246,11 @@ namespace UnityAiBridge.Editor.Journal
                 completion.Cancel(operation.State);
                 scope?.Complete();
                 return new ToolException(ErrorCodes.Cancelled, $"Tool '{operation.Tool}' was cancelled.");
+            }
+            catch (ToolException e)
+            {
+                scope?.Complete();
+                return new ToolException(ErrorCodes.Cancelled, $"Tool '{operation.Tool}' was cancelled. {e.Message}", e.Hint);
             }
             catch (Exception e)
             {

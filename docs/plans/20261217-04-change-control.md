@@ -27,22 +27,24 @@ Claude может менять проект, но человеку трудно 
 Код C# проходит через сервер: он превращает текст в сборку, а редактор проверяет уровень доступа и запускает её. Окно плагина на UI Toolkit подписано на журнал, диспетчер и соединения и само ничего не выполняет.
 
 ### Contracts
-- `get_operation_history(limit, cursor, tool, onlyChanges)`: `requestId, tool, client, time, state, summary, changedObjects[], changedFiles[]`
+- `get_operation_history(limit, cursor, tool, onlyChanges)`: `requestId, tool, client, time, state, summary, changedObjects[], changedFiles[]`; `mayHaveChangedMore` — у команд, действие которых видно не полностью (код, `Administrative`, прерванные), `onlyChanges` их показывает
 - `create_checkpoint(name)`, `list_checkpoints()`, `restore_checkpoint(id)`, `delete_checkpoint(id)`
-- Точка: `Library/UnityAiBridge/checkpoints/<id>.json` с полным списком `files[]{path, hash}`; хранится 20 последних
+- Ответ `restore_checkpoint`: `automaticCheckpoint` — последнее целое состояние (после оборванных восстановлений — до первого из них), `halfRestoredCheckpoint` — что осталось от оборванного
+- Точка: `Library/UnityAiBridge/checkpoints/<id>.json` с полным списком `files[]{path, hash}`; хранится 20, среди них всегда первая точка нынешнего запуска редактора; удалённые перечислены в `removed`
 - Содержимое: `Library/UnityAiBridge/checkpoints/blobs/<hash>`; удаляется, когда на него не ссылается ни одна точка
 - `execute_batch(steps[]{tool, args}, stopOnError = true, dryRun = false)`, максимум 50 шагов; ссылка на результат шага — `$steps[0].id`
 - Ответ пакета: `steps[]{ok, data, error}`, `rolledBack`, `remainingFiles[]`; при `stopOnError = false` отката нет
 - `[BridgeTool]`: новое свойство `SupportsDryRun`; `ToolContext.IsDryRun`, `ToolContext.ReportChange(string target, string before, string after)`
 - `call`: новое поле `dryRun`; `protocolVersion` становится 2; сервер добавляет аргумент `dryRun` в схему инструментов с `SupportsDryRun`
-- `execute_csharp(code, timeoutMs)`: уровень `CodeExecution`; код — тело метода с `ctx` и `return`
+- `execute_csharp(code, timeoutMs)`: уровень `CodeExecution`; код — тело метода с `ctx` и `return`, до 50 000 символов (проверяют сервер и редактор)
 - `execute_csharp` — инструмент сервера; в редакторе ему отвечают `get_compile_references` и `run_compiled_code(assemblyBase64, source)`, скрытые из `toolList`
 - `COMPILATION_FAILED`: `diagnostics[]{line, column, message}`
 - `get_changes_since(revision?)`: `revision, created[], changed[], deleted[]`, элемент — `{target, source: agent|user}`
 - `revision`: `<GUID домена>:<номер>`; без аргумента возвращается текущая, для старой — `fullRefreshRequired: true`
 - Меню окна: `Window/Unity AI Bridge`
 - Состояние редактора `Stopped` пишется в файл экземпляра; каждый `call` получает `AGENT_STOPPED`
-- Кнопки: Connect открывает порт, Disconnect закрывает сессии и порт, Reconnect делает оба шага, Start ещё и снимает остановку
+- Кнопки: Connect открывает порт, Disconnect закрывает сессии и порт и отбрасывает ещё не начатые команды, Reconnect закрывает и открывает порт (очередь остаётся), Start ещё и снимает остановку
+- Вкладка Checkpoints: список, Create Checkpoint, Restore после вопроса. Кнопки окна не зависят от уровней и остановки: уровни ограничивают агентов
 
 ### Decisions
 - **Контрольная точка копирует файлы** вместо git-коммита. Она работает в проектах без репозитория и не трогает историю пользователя.
@@ -51,6 +53,8 @@ Claude может менять проект, но человеку трудно 
 - **C# компилирует сервер** вместо редактора. Не нужны сторонние библиотеки в Unity и перезагрузка домена.
 - **Пакет останавливается на первой ошибке и откатывает группу Undo.** Файловые изменения остаются, и ответ перечисляет их отдельно.
 - **Аварийная остановка сохраняется до нажатия Start**, даже после перезагрузки домена. Иначе агент продолжил бы сам.
+- **Первая точка запуска редактора не вытесняется.** Иначе агент, который делает много точек, молча удалил бы состояние до своей работы.
+- **Восстановление не меняет версию моста.** Её записи в `manifest.json` и `packages-lock.json` остаются нынешними, иначе код заменил бы сам себя.
 
 ## Risks and open questions
 - Восстановление точки теряет правки человека, сделанные после неё. Перед восстановлением создаётся автоматическая точка.
@@ -84,12 +88,12 @@ Claude может менять проект, но человеку трудно 
 - Create: `unity/com.unityaibridge/Editor/BuiltinTools/HistoryTools.cs`
 - Modify: `unity/com.unityaibridge/Editor/Journal/CommandJournal.cs`
 
-- [ ] `ChangeRecorder` собирает изменения команды из `Undo.postprocessModifications`, `ObjectChangeEvents`, копий файлов и `ReportChange`
-- [ ] закрывать запись после ближайшего `changesPublished`; следующую изменяющую команду до этого не начинать
-- [ ] записать `summary`, `changedObjects` и `changedFiles` в журнал; старые записи без полей читаются как пустые
-- [ ] добавить `get_operation_history` с фильтрами и пагинацией
-- [ ] write tests: создание, изменение поля, удаление, изменение файла, команда без изменений, две команды подряд, запись старого формата
-- [ ] run tests - must pass before task 2
+- [x] `ChangeRecorder` собирает изменения команды из `Undo.postprocessModifications`, `ObjectChangeEvents`, копий файлов и `ReportChange`
+- [x] закрывать запись после ближайшего `changesPublished`; следующую изменяющую команду до этого не начинать
+- [x] записать `summary`, `changedObjects` и `changedFiles` в журнал; старые записи без полей читаются как пустые
+- [x] добавить `get_operation_history` с фильтрами и пагинацией
+- [x] write tests: создание, изменение поля, удаление, изменение файла, команда без изменений, две команды подряд, запись старого формата
+- [x] run tests - must pass before task 2
 
 ### Task 2: Контрольные точки
 
@@ -101,14 +105,14 @@ Claude может менять проект, но человеку трудно 
 - Create: `unity/com.unityaibridge/Editor/History/CheckpointService.cs`
 - Create: `unity/com.unityaibridge/Editor/BuiltinTools/CheckpointTools.cs`
 
-- [ ] `create_checkpoint` вызывает `SaveAssets`, сохраняет открытые сцены и складывает `Assets`, `Packages`, `ProjectSettings` в хранилище по хешу
-- [ ] сцену без пути отклонять с `SCENE_DIRTY`, вызов в Play Mode — с `WRONG_EDITOR_STATE`
-- [ ] `restore_checkpoint` создаёт автоматическую точку и открывает пустую сцену, чтобы Unity не спросила о перезагрузке
-- [ ] затем возвращает файлы, удаляет появившиеся после точки, импортирует и открывает прежние сцены
-- [ ] ход писать в `restore.json`, завершать через `CompleteWhen` после компиляции; более ранние операции пометить неотменяемыми
-- [ ] объявить `restore_checkpoint` уровня `Administrative` и `Destructive`, запретить в Play Mode
-- [ ] write tests: изменённый файл, новый файл, удалённый файл, сцена без пути, изменённый скрипт, сбой посреди восстановления, восстановление самой старой из 20 точек
-- [ ] run tests - must pass before task 3
+- [x] `create_checkpoint` вызывает `SaveAssets`, сохраняет открытые сцены и складывает `Assets`, `Packages`, `ProjectSettings` в хранилище по хешу
+- [x] сцену без пути отклонять с `SCENE_DIRTY`, вызов в Play Mode — с `WRONG_EDITOR_STATE`
+- [x] `restore_checkpoint` создаёт автоматическую точку и открывает пустую сцену, чтобы Unity не спросила о перезагрузке
+- [x] затем возвращает файлы, удаляет появившиеся после точки, импортирует и открывает прежние сцены
+- [x] ход писать в `restore.json`, завершать через `CompleteWhen` после компиляции; более ранние операции пометить неотменяемыми
+- [x] объявить `restore_checkpoint` уровня `Administrative` и `Destructive`, запретить в Play Mode
+- [x] write tests: изменённый файл, новый файл, удалённый файл, сцена без пути, изменённый скрипт, сбой посреди восстановления, восстановление самой старой из 20 точек
+- [x] run tests - must pass before task 3
 
 ### Task 3: Пакеты и пробный прогон
 
@@ -122,13 +126,13 @@ Claude может менять проект, но человеку трудно 
 - Modify: `src/UnityAiBridge.Server/Mcp/UnityTool.cs`, `ToolCatalog.cs`
 - Modify: `unity/com.unityaibridge/Tools/GameObjectTools.cs`, `ComponentTools.cs`
 
-- [ ] `execute_batch` выполняет шаги в одной группе Undo и подставляет `$steps[n].поле`
-- [ ] до начала проверить у каждого шага доступ, включённость и `Modes`; `Destructive`, `CompleteWhen` и вложенные пакеты отклонить
-- [ ] сервер переходит на протокол 2 и передаёт `dryRun` в `call`
-- [ ] пробный прогон отклоняется с перечнем инструментов без `SupportsDryRun`
-- [ ] включить пробный прогон для создания, удаления, трансформа и свойств компонентов
-- [ ] write tests: ссылка на прошлый шаг, ошибка посередине, запрещённый шаг, 51 шаг, пробный прогон без следов, ссылка на созданный объект в пробном прогоне
-- [ ] run tests - must pass before task 4
+- [x] `execute_batch` выполняет шаги в одной группе Undo и подставляет `$steps[n].поле`
+- [x] до начала проверить у каждого шага доступ, включённость и `Modes`; `Destructive`, `CompleteWhen` и вложенные пакеты отклонить
+- [x] сервер переходит на протокол 2 и передаёт `dryRun` в `call`
+- [x] пробный прогон отклоняется с перечнем инструментов без `SupportsDryRun`
+- [x] включить пробный прогон для создания, удаления, трансформа и свойств компонентов
+- [x] write tests: ссылка на прошлый шаг, ошибка посередине, запрещённый шаг, 51 шаг, пробный прогон без следов, ссылка на созданный объект в пробном прогоне
+- [x] run tests - must pass before task 4
 
 ### Task 4: Выполнение C#
 
@@ -141,11 +145,11 @@ Claude может менять проект, но человеку трудно 
 - Create: `unity/com.unityaibridge/Editor/BuiltinTools/CodeTools.cs`
 - Modify: `src/UnityAiBridge.Server/UnityAiBridge.Server.csproj` — пакет `Microsoft.CodeAnalysis.CSharp`
 
-- [ ] редактор отдаёт пути загруженных сборок, кроме динамических и загруженных из памяти; сервер компилирует код с ними и возвращает ошибки с номерами строк пользователя
-- [ ] редактор проверяет `CodeExecution` до компиляции и повторно перед запуском
-- [ ] выполнить код в главном потоке внутри группы Undo и сериализовать результат с ограничением размера
-- [ ] write tests: возврат значения, ошибка компиляции, исключение, выключенный уровень, два вызова подряд, изменение сцены и его отмена
-- [ ] run tests - must pass before task 5
+- [x] редактор отдаёт пути загруженных сборок, кроме динамических и загруженных из памяти; сервер компилирует код с ними и возвращает ошибки с номерами строк пользователя
+- [x] редактор проверяет `CodeExecution` до компиляции и повторно перед запуском
+- [x] выполнить код в главном потоке внутри группы Undo и сериализовать результат с ограничением размера
+- [x] write tests: возврат значения, ошибка компиляции, исключение, выключенный уровень, два вызова подряд, изменение сцены и его отмена
+- [x] run tests - must pass before task 5
 
 ### Task 5: Изменения с прошлой проверки
 
@@ -157,11 +161,11 @@ Claude может менять проект, но человеку трудно 
 - Create: `unity/com.unityaibridge/Editor/History/ChangeFeed.cs`
 - Modify: `unity/com.unityaibridge/Editor/BuiltinTools/HistoryTools.cs`
 
-- [ ] `ChangeFeed` накапливает события `ObjectChangeEvents.changesPublished` и импорта ассетов с растущей ревизией, максимум 5000
-- [ ] смена сцены, перезагрузка домена и переполнение делают старые ревизии недействительными
-- [ ] добавить `get_changes_since`, где правки человека отмечены отдельно от правок агента
-- [ ] write tests: правка агента, правка человека, переполнение, ревизия до перезагрузки
-- [ ] run tests - must pass before task 6
+- [x] `ChangeFeed` накапливает события `ObjectChangeEvents.changesPublished` и импорта ассетов с растущей ревизией, максимум 5000
+- [x] смена сцены, перезагрузка домена и переполнение делают старые ревизии недействительными
+- [x] добавить `get_changes_since`, где правки человека отмечены отдельно от правок агента
+- [x] write tests: правка агента, правка человека, переполнение, ревизия до перезагрузки
+- [x] run tests - must pass before task 6
 
 ### Task 6: Окно плагина
 
@@ -173,13 +177,13 @@ Claude может менять проект, но человеку трудно 
 - Create: `unity/com.unityaibridge/Editor/UI/BridgeWindow.cs`, `BridgeWindow.uxml`, `BridgeWindow.uss`
 - Modify: `unity/com.unityaibridge/Editor/BridgeBootstrap.cs`, `Editor/Security/AccessPolicy.cs`
 
-- [ ] вкладка состояния: подключение, адрес, экземпляр, агенты, текущая операция, очередь, ошибки
-- [ ] вкладка истории: операции с изменениями и кнопкой отмены
-- [ ] вкладка инструментов: поиск, включение инструментов, категорий и уровней доступа
-- [ ] кнопки Start, Connect, Disconnect, Reconnect, Cancel Current, Cancel All, Emergency Stop, Clear Logs, Refresh Tools
-- [ ] Emergency Stop отменяет текущую, ожидающие и стоящие в очереди команды и ставит сохраняемый флаг; соединения остаются, чтобы отвечать `AGENT_STOPPED`
-- [ ] write tests: флаг остановки после перезагрузки, отказ `AGENT_STOPPED`, окно без агентов, переключение уровня
-- [ ] run tests - must pass before task 7
+- [x] вкладка состояния: подключение, адрес, экземпляр, агенты, текущая операция, очередь, ошибки
+- [x] вкладка истории: операции с изменениями и кнопкой отмены
+- [x] вкладка инструментов: поиск, включение инструментов, категорий и уровней доступа
+- [x] кнопки Start, Connect, Disconnect, Reconnect, Cancel Current, Cancel All, Emergency Stop, Clear Logs, Refresh Tools
+- [x] Emergency Stop отменяет текущую, ожидающие и стоящие в очереди команды и ставит сохраняемый флаг; соединения остаются, чтобы отвечать `AGENT_STOPPED`
+- [x] write tests: флаг остановки после перезагрузки, отказ `AGENT_STOPPED`, окно без агентов, переключение уровня
+- [x] run tests - must pass before task 7
 
 ### Task 7: Verify success criteria
 
@@ -187,9 +191,9 @@ Claude может менять проект, но человеку трудно 
 
 **Model:** sonnet/medium — запускает проверки и исправляет то, что они покажут
 
-- [ ] run full test suite: `dotnet test UnityAiBridge.sln` и `tools/test-unity.ps1` для EditMode
-- [ ] run linter: `dotnet format UnityAiBridge.sln --verify-no-changes`
-- [ ] check every statement in `## Success criteria` holds
+- [x] run full test suite: `dotnet test UnityAiBridge.sln` и `tools/test-unity.ps1` для EditMode
+- [x] run linter: `dotnet format UnityAiBridge.sln --verify-no-changes`
+- [x] check every statement in `## Success criteria` holds
 
 ### Task 8: Update documentation
 
@@ -201,6 +205,6 @@ Claude может менять проект, но человеку трудно 
 - Modify: `README.md`, `CLAUDE.md`, `CHANGELOG.md`, `ROADMAP.md`, `docs/architecture.md`, `docs/protocol.md`
 - Create: `docs/undo-and-checkpoints.md`
 
-- [ ] `docs/undo-and-checkpoints.md`: что возвращает Undo, что копии файлов, что точка
-- [ ] обновить описание протокола версии 2 и уровень `CodeExecution`
-- [ ] отметить план в `ROADMAP.md` и `CHANGELOG.md`
+- [x] `docs/undo-and-checkpoints.md`: что возвращает Undo, что копии файлов, что точка
+- [x] обновить описание протокола версии 2 и уровень `CodeExecution`
+- [x] отметить план в `ROADMAP.md` и `CHANGELOG.md`

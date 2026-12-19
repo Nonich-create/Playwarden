@@ -97,7 +97,7 @@ namespace UnityAiBridge.Tools
             "add_component",
             "Adds a component to an object by its class name, also a script of the project. "
             + "Gives the id of the new component and the components that Unity has added along with it.",
-            Category = Category)]
+            Category = Category, SupportsDryRun = true)]
         public static AddedComponent AddComponent(
             ToolContext context,
             [ToolParam("Id or scene path of the object, or its place inside of a prefab file: Assets/Enemy.prefab#/Enemy/Weapon.")] string target,
@@ -126,7 +126,7 @@ namespace UnityAiBridge.Tools
             "remove_component",
             "Removes a component from its object. When another component requires it, the answer names that component. "
             + "It can be undone with undo_operation.",
-            Category = Category, Destructive = true)]
+            Category = Category, Destructive = true, SupportsDryRun = true)]
         public static RemovedComponent RemoveComponent(
             ToolContext context,
             [ToolParam(TargetText)] string target,
@@ -171,7 +171,7 @@ namespace UnityAiBridge.Tools
             + "a vector {x, y, z}; a rotation {euler: {x, y, z}}; a color {r, g, b, a} or \"#FF8000\"; a reference to an object or asset as its id or path, "
             + "or null; a nested object with only the members to change; an array as a whole; "
             + "a [SerializeReference] object with its class in '$type'.",
-            Category = Category)]
+            Category = Category, SupportsDryRun = true)]
         public static PropertyChanges SetComponentProperty(
             ToolContext context,
             [ToolParam(TargetText)] string target,

@@ -11,6 +11,7 @@ namespace UnityAiBridge.Sdk
         private readonly Action<float, string?>? _progress;
         private readonly Action<AccessLevel>? _demand;
         private readonly IMemberAccessor? _members;
+        private readonly Action<string, string?, string?>? _report;
 
         internal ToolContext(
             string requestId,
@@ -47,9 +48,15 @@ namespace UnityAiBridge.Sdk
             CancellationToken cancellationToken,
             Action<AccessLevel>? demand,
             IPrefabEditor? prefabs = null,
-            IMemberAccessor? members = null)
+            IMemberAccessor? members = null,
+            Action<string, string?, string?>? report = null,
+            bool isDryRun = false,
+            object? host = null)
         {
+            IsDryRun = isDryRun;
+            Host = host;
             _members = members;
+            _report = report;
             RequestId = requestId;
             Objects = objects;
             Properties = properties;
@@ -62,6 +69,15 @@ namespace UnityAiBridge.Sdk
         }
 
         public string RequestId { get; }
+
+        /// <summary>
+        /// The bridge reverts everything that this call does, and the agent knows it. Only for tools with
+        /// <see cref="BridgeToolAttribute.SupportsDryRun"/>; most of them need not look at it.
+        /// </summary>
+        public bool IsDryRun { get; }
+
+        /// <summary>What runs the steps of a batch in the place of this call; the assembly of the bridge knows its class.</summary>
+        internal object? Host { get; }
 
         /// <summary>
         /// Cancelled from a background thread. A callback registered here may use Unity API only when it is registered
@@ -92,6 +108,19 @@ namespace UnityAiBridge.Sdk
         public void Demand(AccessLevel level)
         {
             _demand?.Invoke(level);
+        }
+
+        /// <summary>
+        /// Tells the history of the bridge what the call has done to an object, for what Unity does not show by itself: a deleted
+        /// object has no name any more. Call it on the main thread before the change, once for each object. The history lists the object with
+        /// these two texts next to the changes that it has recorded itself.
+        /// </summary>
+        /// <param name="target">The scene path or the asset path of the object, as an agent would write it.</param>
+        /// <param name="before">How the object was; null when it did not exist, so that the object is listed as created.</param>
+        /// <param name="after">How the object is now; null when it does not exist any more, so that the object is listed as deleted.</param>
+        public void ReportChange(string target, string? before, string? after)
+        {
+            _report?.Invoke(target, before, after);
         }
 
         /// <param name="value">Done part of the work, from 0 to 1.</param>

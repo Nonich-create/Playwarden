@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using UnityAiBridge.Protocol;
 using UnityAiBridge.Sdk;
@@ -28,14 +29,19 @@ namespace UnityAiBridge.Editor.Registry
                 RequestId = requestId,
                 Ok = true,
                 Data = result.Data == null ? null : ToolJson.ToToken(result.Data),
-                Images = result.Png == null ? null : new List<ImageData>
-                {
-                    new ImageData { MimeType = "image/png", Base64 = Convert.ToBase64String(result.Png) }
-                },
+                Images = ImagesOf(result),
                 PlayMode = playMode,
                 // Leaving Play Mode restores the scene, but not files, settings and the editor itself.
                 Persistent = access != AccessLevel.ReadOnly && !(playMode && usesUndo && access == AccessLevel.SceneWrite)
             };
+        }
+
+        private static List<ImageData>? ImagesOf(ToolResult result)
+        {
+            var pictures = result.Pictures ?? (result.Png != null ? new[] { result.Png } : Array.Empty<byte[]>());
+            return pictures.Count == 0
+                ? null
+                : pictures.Select(p => new ImageData { MimeType = "image/png", Base64 = Convert.ToBase64String(p) }).ToList();
         }
 
         /// <summary>Also writes unexpected exceptions to the console: the answer carries no stack trace.</summary>
@@ -51,7 +57,8 @@ namespace UnityAiBridge.Editor.Registry
             };
         }
 
-        private static ErrorInfo Describe(
+        /// <summary>An exception of a tool as the agent sees it; see <see cref="Failure"/>.</summary>
+        public static ErrorInfo Describe(
             string requestId, string toolName, Exception exception, CancellationToken cancellationToken)
         {
             if (exception is ToolException expected)

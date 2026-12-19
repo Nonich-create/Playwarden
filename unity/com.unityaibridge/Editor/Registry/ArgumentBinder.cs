@@ -14,9 +14,11 @@ namespace UnityAiBridge.Editor.Registry
     {
         private readonly List<string> _problems = new List<string>();
         private readonly List<string> _hints = new List<string>();
+        private readonly Predicate<JToken>? _isLater;
 
-        private ArgumentBinder()
+        private ArgumentBinder(Predicate<JToken>? isLater = null)
         {
+            _isLater = isLater;
         }
 
         /// <summary>Values in the order of the method's signature; places of injected parameters are left null.</summary>
@@ -29,15 +31,29 @@ namespace UnityAiBridge.Editor.Registry
 
             // Values are converted only when all of them have the right shape.
             var values = binder._problems.Count == 0 ? binder.Convert(tool, args) : Array.Empty<object?>();
-            if (binder._problems.Count > 0)
+            binder.ThrowProblems(tool);
+            return values;
+        }
+
+        /// <summary>Checks the names and the shape of arguments of which some are not known yet.</summary>
+        /// <param name="isLater">True for a value that is put in later and is not looked at now.</param>
+        /// <exception cref="ToolException">Lists everything that is wrong.</exception>
+        public static void CheckShape(ToolDefinition tool, JObject? args, Predicate<JToken> isLater)
+        {
+            var binder = new ArgumentBinder(isLater);
+            binder.CheckObject(args ?? new JObject(), tool.InputSchema, "");
+            binder.ThrowProblems(tool);
+        }
+
+        private void ThrowProblems(ToolDefinition tool)
+        {
+            if (_problems.Count > 0)
             {
                 throw new ToolException(
                     ToolErrorCodes.InvalidArguments,
-                    $"Invalid arguments for '{tool.Name}': {string.Join("; ", binder._problems)}.",
-                    binder._hints.Count > 0 ? string.Join(" ", binder._hints) : null);
+                    $"Invalid arguments for '{tool.Name}': {string.Join("; ", _problems)}.",
+                    _hints.Count > 0 ? string.Join(" ", _hints) : null);
             }
-
-            return values;
         }
 
         private object?[] Convert(ToolDefinition tool, JObject args)
@@ -74,6 +90,11 @@ namespace UnityAiBridge.Editor.Registry
 
         private void Check(JToken value, JObject schema, string path)
         {
+            if (_isLater?.Invoke(value) == true)
+            {
+                return;
+            }
+
             var types = TypesOf(schema);
             if (types.Count > 0 && !types.Any(t => Matches(value, t)))
             {

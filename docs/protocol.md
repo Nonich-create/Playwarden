@@ -2,7 +2,7 @@
 
 Обмен между сервером и редактором Unity. Исходники — `unity/com.unityaibridge/Protocol` (`Messages.cs`,
 `ProtocolConstants.cs`, `FrameCodec.cs`, `MessageSerializer.cs`, `InstanceInfo.cs`). Сервер компилирует те же файлы.
-Версия протокола: **1**. Это протокол между сервером и редактором; MCP между Claude Code и сервером — стандартный.
+Версия протокола: **2**. Это протокол между сервером и редактором; MCP между Claude Code и сервером — стандартный.
 
 ## Транспорт и кадр
 
@@ -19,6 +19,7 @@
 `%LOCALAPPDATA%/UnityAiBridge/instances/<instanceId>.json`:
 `instanceId, projectPath, unityVersion, pid, port, token, state`.
 `instanceId` — первые 12 hex-символов SHA-256 от нормализованного пути проекта. Файл пишется атомарно (через временный).
+При остановке агентов `state` = `Stopped`, порт остаётся открытым. Кнопка Disconnect в окне закрывает порт и удаляет файл, Connect пишет его заново с новым токеном.
 При перезагрузке домена `state` = `Reloading`, при выходе и при неудачном запуске моста файл удаляется. Токен и порт меняются после каждой перезагрузки.
 
 ## Рукопожатие
@@ -26,7 +27,8 @@
 1. Клиент открывает TCP и сразу шлёт `hello`. Первое сообщение другого вида или битое — отказ `PROTOCOL_MISMATCH`.
    Больше 64 КБ без целого `hello` — такой же отказ. Нет `hello` за 5 секунд — редактор закрывает соединение без ответа.
 2. Неверный токен — отказ `ACCESS_DENIED` с подсказкой прочитать файл экземпляра заново.
-3. Другая `protocolVersion` — `PROTOCOL_MISMATCH` с обеими версиями.
+3. Другая `protocolVersion` — `PROTOCOL_MISMATCH` с обеими версиями и подсказкой, что обновить: сервер или пакет. Они выходят
+   вместе и должны быть одной версии. Пакет с протоколом 1 такой подсказки не даёт, её добавляет сервер.
 4. Иначе редактор отвечает `welcome`. Дальше клиент запрашивает список инструментов (`listTools`).
 
 Отдельного сообщения для отказа нет. Редактор шлёт `result` с пустым `requestId`, `ok` = `false` и `error`, затем закрывает
@@ -47,10 +49,10 @@
 | `hello` | клиент → редактор | `protocolVersion`, `token`, `sessionId`, `clientName` |
 | `welcome` | редактор → клиент | `instanceId`, `unityVersion`, `state`, `editorSessionId` |
 | `listTools` | клиент → редактор | — |
-| `toolList` | редактор → клиент | `tools[]`: `name`, `description`, `inputSchema`, `category`, `access`, `modes`, `destructive`, `version` |
-| `call` | клиент → редактор | `requestId`, `tool`, `args`, `timeoutMs` |
+| `toolList` | редактор → клиент | `tools[]`: `name`, `description`, `inputSchema`, `category`, `access`, `modes`, `destructive`, `supportsDryRun`, `version` |
+| `call` | клиент → редактор | `requestId`, `tool`, `args`, `dryRun`, `timeoutMs` |
 | `progress` | редактор → клиент | `requestId`, `value` (0..1), `message` |
-| `result` | редактор → клиент | `requestId`, `ok`, `data`, `images[]{mimeType, base64}`, `error{code, message, hint}`, `playMode`, `persistent` |
+| `result` | редактор → клиент | `requestId`, `ok`, `data`, `images[]{mimeType, base64}`, `error{code, message, hint}`, `playMode`, `persistent`, `dryRun` |
 | `cancel` | клиент → редактор | `requestId` |
 | `query` | клиент → редактор | `requestId` |
 | `queryResult` | редактор → клиент | `requestId`, `status`, `result` (если команда закончилась) |
@@ -63,10 +65,11 @@
   `mainThreadLagMs` растёт, и сервер сообщает об этом агенту. Сервер шлёт `ping` раз в 5 секунд,
   кроме времени, когда пишет другое сообщение. Примерно через 15 секунд без признаков жизни он рвёт соединение.
   Продвижение большой передачи тоже считается признаком жизни.
-- `event.type`: `stateChanged` (с `state`) и `toolsChanged`. Сервер понимает оба. Редактор версии 0.1.0 шлёт только
-  `stateChanged`: после перекомпиляции соединение рвётся вместе с доменом, сервер подключается заново и снова запрашивает
-  `listTools`.
+- `event.type`: `stateChanged` (с `state`) и `toolsChanged`. Сервер понимает оба. Редактор шлёт `stateChanged`
+  при смене состояния и `toolsChanged` после кнопки Refresh Tools. После перекомпиляции соединение рвётся вместе с доменом,
+  сервер подключается заново и снова запрашивает `listTools`.
 - `result.playMode` — режим на момент вызова. `result.persistent` = `false` у ReadOnly инструментов и у изменений сцены в Play Mode (они пропадут при выходе из игры), иначе `true`.
+- `result.data` бывает и рядом с `error`: у пакета, который остановился, там шаги.
 - Сервер даёт каждой команде `timeoutMs` = 120 000.
 - Картинки не попадают в журнал команд.
 
@@ -96,8 +99,12 @@
 
 ### Состояния редактора
 
-`Ready`, `Compiling`, `Reloading`, `Executing`, `PlayMode`, `Building`, `ShuttingDown`. Только у сервера:
+`Ready`, `Compiling`, `Reloading`, `Executing`, `PlayMode`, `Building`, `ShuttingDown`, `Stopped`. Только у сервера:
 `Disconnected`, `Connecting` (редактор их не шлёт).
+
+`Stopped` — пользователь нажал Emergency Stop. Состояние сильнее всех, кроме `Reloading` и `ShuttingDown`: оно в файле экземпляра
+(порт при этом открыт), в `welcome`, в `pong` и в событии `stateChanged`. Пока оно держится, редактор отвечает на любой `call`
+кодом `AGENT_STOPPED`, не ставя команду в очередь. Список инструментов (`listTools`) по-прежнему отдаётся.
 
 ### Коды ошибок
 
@@ -122,7 +129,9 @@
 | `CLIP_READ_ONLY` | анимационный клип нельзя менять: он из модельного файла (FBX), и Unity делает его заново при каждом импорте |
 | `TMP_RESOURCES_MISSING` | в проекте нет ресурсов TextMeshPro, без которых текст не виден; их добавляет `import_tmp_resources` |
 | `UXML_INVALID` | Unity не смог разобрать UXML или USS, которые записал `write_ui_document`; в ответе файлы и строки с ошибками, файлы возвращены как были |
+| `COMPILATION_FAILED` | код для `execute_csharp` не компилируется; ничего не запущено. В ответе `diagnostics[]{line, column, message}`. Этот код ставит только сервер |
 | `PROTOCOL_MISMATCH` | не та версия или нарушен порядок рукопожатия |
+| `AGENT_STOPPED` | пользователь остановил агентов кнопкой Emergency Stop в окне Window > Unity AI Bridge. Ничего не выполнялось и не менялось. Повторять нельзя: флаг снимает только пользователь кнопкой Start. Отказ приходит на любой вызов, в том числе с неверным `requestId`, на `get_compile_references` и на шаг `execute_batch` (пакет откатывается, как при отмене) |
 
 Исключение — `EDITOR_NOT_CONNECTED` в ответе `get_operation` и `cancel_operation`: редактор не удалось спросить, и судьба
 команды неизвестна. Повторять её по этому ответу нельзя.
@@ -138,10 +147,10 @@
 Команду не повторяют, а спрашивают `get_operation`. В двух последних случаях он итога не даст: нужно посмотреть, что
 изменилось в проекте.
 
-В инструментах доступны только пятнадцать из них: `ToolErrorCodes` в SDK — `INVALID_ARGUMENTS`, `OBJECT_NOT_FOUND`,
+В инструментах доступны только шестнадцать из них: `ToolErrorCodes` в SDK — `INVALID_ARGUMENTS`, `OBJECT_NOT_FOUND`,
 `AMBIGUOUS_OBJECT`, `ACCESS_DENIED`, `WRONG_EDITOR_STATE`, `TOOL_FAILED`, `SCENE_DIRTY`, `ASSET_IN_USE`, `ASSET_EXISTS`,
 `PREFAB_IMMUTABLE`, `INPUT_BACKEND_UNSUPPORTED`, `UI_BLOCKED`, `TMP_RESOURCES_MISSING`, `UXML_INVALID`,
-`CLIP_READ_ONLY`. Остальные ставит сам мост.
+`CLIP_READ_ONLY`, `AGENT_STOPPED`. Остальные ставит сам мост.
 
 ## Что видит агент
 
@@ -149,11 +158,103 @@
 - первый текстовый блок — `data` в JSON, затем картинки (`ImageContentBlock`);
 - у не ReadOnly инструментов и у вызовов в Play Mode последний блок `{"tool","requestId","playMode","persistent","note"}`.
   У ReadOnly инструментов в Play Mode в нём нет `persistent` и `note`;
-- ошибка — `error` с `code`, `message`, `hint`;
+- ошибка — `error` с `code`, `message`, `hint`, за ней `data`, если они есть;
+- у пробного прогона в последнем блоке `dryRun: true` и пояснение, что ничего не изменено;
 - текст длиннее 40 000 символов обрезается, и сервер советует листать, только если у инструмента есть параметр `cursor`.
 
-Инструменты сервера (`get_editor_status`, `select_unity_instance`, `get_operation`, `cancel_operation`)
-в протокол редактора не входят: `get_operation` и `cancel_operation` лишь отправляют `query` и `cancel`.
+Инструменты сервера (`get_editor_status`, `select_unity_instance`, `get_operation`, `cancel_operation`, `execute_csharp`)
+в протокол редактора не входят: `get_operation` и `cancel_operation` лишь отправляют `query` и `cancel`, а `execute_csharp` — две
+команды `call`, о них ниже.
+
+## История и контрольные точки (инструменты)
+
+Это обычные инструменты редактора (`call`), отдельных сообщений протокола у них нет. Что они возвращают пользователю и где границы — [undo-and-checkpoints.md](undo-and-checkpoints.md).
+
+| Инструмент | Уровень | Параметры | Ответ |
+|---|---|---|---|
+| `get_operation_history` | `ReadOnly` | `limit` (1-500, по умолчанию 50), `cursor`, `tool`, `onlyChanges` | `operations[]{requestId, tool, client, time, state, summary, changedObjects[], changedFiles[], objectsNotListed, filesNotListed, mayHaveChangedMore}` (плюс `undone`, `rolledBack`, `dryRun`, `playMode`, когда они есть), `nextCursor`, `total` |
+| `get_changes_since` | `ReadOnly` | `revision`, `limit`, `cursor` | `revision`, `created[]`, `changed[]`, `deleted[]` (элемент — `{target, source: agent\|user}`), `fullRefreshRequired` для недействительной ревизии, `nextCursor` |
+| `create_checkpoint` | `AssetWrite`, Edit Mode | `name` | `id`, `name`, `bytes`, `fileCount`, `removed[]` |
+| `list_checkpoints` | `ReadOnly` | — | точки, новые первыми, и незаконченное восстановление |
+| `restore_checkpoint` | `Administrative`, Edit Mode, `destructive` | `id` | `id`, `name`, `automaticCheckpoint`, `halfRestoredCheckpoint` (после оборванного восстановления), `createdFiles`, `changedFiles`, `deletedFiles`, `saved[]`, `openScenes[]`, `removed[]`, `notes[]`; ждёт импорта и компиляции (`CompleteWhen`); в пакет не входит |
+| `delete_checkpoint` | `AssetWrite`, `destructive` | `id` | `deleted`, `freedBytes` |
+
+`get_changes_since` без `revision` возвращает текущую ревизию (`<GUID ленты>:<номер>`); с ревизией — изменения после неё. Ревизия после перезагрузки домена,
+смены сцены, входа в Play Mode и переполнения списка недействительна: ответ даёт `fullRefreshRequired: true`, и клиент читает состояние заново.
+
+## Выполнение C# (`execute_csharp`)
+
+Параметры: `code` (до 50 000 символов) и `timeoutMs` (от 1000 до 600 000, по умолчанию 60 000). Нужен уровень `CodeExecution`; он
+выключен, пока пользователь не включит его в Preferences > AI Bridge. Остальные уровни код не ограничивают: он работает со всеми правами редактора.
+
+`code` — тело метода: `using` в начале, затем операторы, после них объявления типов. `ctx` — `ToolContext`, результат отдаёт `return`.
+Язык — C# 9, без `await`. Подключены `System`, `System.Collections.Generic`, `System.Linq`, `UnityEngine`, `UnityEditor`, `UnityAiBridge.Sdk`;
+`Object` и `Random` — из `UnityEngine`.
+
+Сервер отправляет редактору две команды. В `toolList` их нет, агент вызвать их не может, и обе требуют `CodeExecution`:
+
+| Команда | Аргументы | Ответ |
+|---|---|---|
+| `get_compile_references` | `known` — версия, которая уже есть у сервера | `version`; если она другая — ещё `languageVersion`, `files[]`, `defines[]` |
+| `run_compiled_code` | `assemblyBase64`, `source`, `version` | `result`, `note` |
+
+- Первая команда заодно проверяет доступ: пока уровень выключен, сервер ничего не компилирует. Перед запуском редактор проверяет его снова.
+- Скрипты перезагрузились между командами — `WRONG_EDITOR_STATE`, код не выполнялся, вызов можно повторить.
+- Ошибки компиляции — `COMPILATION_FAILED`. Строки и столбцы — из текста агента, с единицы; их нет, если ошибка не относится к месту в коде.
+  Показаны первые 20, число остальных — в `notShown`.
+- `result` — значение в JSON: до 1000 элементов, 4 уровней вложенности и 30 000 символов текста, остальное обрезается, и об этом говорит `note`.
+  Объекты Unity отдаются как `id`, имя и тип. Без `result` код вернул `null`.
+- Исключение — `TOOL_FAILED` с типом, текстом и строкой кода. У ошибок моста (`ToolException`) остаётся их код.
+- Код — одна команда: одна группа Undo `AI: execute_csharp` и одна запись истории. Откат после исключения и `undo_operation` возвращают только то,
+  что код записал через класс `Undo`, и файлы, переданные в `ctx.Files` до изменения.
+- `source` — текст, который пользователь видит в журнале и в истории. Это слова вызывающего: редактор не может проверить, что сборка получена
+  именно из него. Пустой текст и текст длиннее 50 000 символов редактор отклоняет (`INVALID_ARGUMENTS`), и код не выполняется.
+- Инструмент помечен `destructive`, в пакет не входит, пробного прогона у него нет.
+- Прервать код нельзя: `cancel_operation` действует, только если он сам смотрит на `ctx.CancellationToken`. Бесконечный цикл вешает редактор: через
+  `timeoutMs` придёт `OUTCOME_UNKNOWN`, а завершить процесс Unity может только пользователь.
+
+## Пакет (`execute_batch`)
+
+Параметры: `steps[]{tool, args}` (от 1 до 50), `stopOnError` (по умолчанию `true`) и `dryRun`. Пакет — одна команда: один `requestId`,
+один шаг Undo, одна запись истории.
+
+Значение в `args` может быть результатом прошлого шага: `$steps[0].id`, `$steps[2].copies[1].id`. Ссылка занимает всю строку, номера с нуля.
+Строку, которая сама начинается с `$steps[`, пишут как `$$steps[`.
+
+До первого шага проверяются все шаги; при отказе ничего не изменено, ошибка называет каждый неверный шаг. Не принимаются:
+- инструмент, у которого выключен уровень, категория или он сам (`ACCESS_DENIED`), или который не подходит к режиму;
+- `destructive` инструменты, в том числе удаление и открытие сцен;
+- инструменты, которые ждут или требуют отдельной команды (`AllowInBatch = false` в атрибуте или метод с `Task`);
+- пакет в пакете;
+- неверные аргументы, ссылка на этот же или более поздний шаг.
+
+Сам `execute_batch` помечен `destructive`, хотя таких шагов не берёт: клиент видит один вызов и не знает, что внутри.
+
+Ответ: `steps[]{ok, data, error, image, note}`, `notRun`, `rolledBack`, `remainingFiles[]`. `image` — номер картинки шага, картинок не больше восьми.
+
+| Что случилось | `stopOnError = true` | `stopOnError = false` |
+|---|---|---|
+| шаг не удался | пакет останавливается, ответ — ошибка этого шага и `data` со всеми шагами | объекты, изменённые этим шагом, откатываются, остальные шаги идут дальше |
+| объекты | возвращаются через Undo | остаются у удачных шагов |
+| файлы | возвращаются из копий | остаются; файлы неудачных шагов — в `remainingFiles` |
+| отмена (`cancel_operation`) | откат всего пакета | то же |
+
+`remainingFiles` после отката — файлы, которые не удалось вернуть. `rolledBack` = `false`, если часть работы осталась: не вернулся файл, шаг
+изменил сам редактор мимо Undo (пауза, скорость игры, консоль) или очистил историю Undo; сообщение называет такие шаги. Файл, в который шаг
+сохранил и работу пользователя (`save_scene`), при откате откладывается в копию, а открытая сцена помечается несохранённой.
+
+## Пробный прогон (`dryRun`)
+
+У инструментов с `supportsDryRun` сервер добавляет в схему параметр `dryRun`, а в редактор шлёт его полем `call`, не аргументом.
+Инструмент выполняется, ответ описывает результат, затем всё возвращается через Undo. Не остаётся следа ни в сценах и их признаке
+несохранённых изменений, ни в выделении, истории Undo и файлах. В журнале команда есть, с пометкой `dryRun`; отменять в ней нечего.
+`id` созданных объектов после ответа никуда не ведут. В пакете шаги видят объекты прошлых шагов.
+
+Отказ, если:
+- инструмент (для пакета — любой изменяющий шаг) не объявил `supportsDryRun`; ошибка перечисляет такие инструменты;
+- редактор в Play Mode (`WRONG_EDITOR_STATE`);
+- в Unity есть отменённые шаги, которые ещё можно повторить (Redo): любая запись стёрла бы их (`WRONG_EDITOR_STATE`);
+- вызов меняет файл префаба.
 
 ## Ссылки на объекты
 
@@ -183,7 +284,7 @@
 - `find_unused_assets` приблизителен: ассеты, которые код грузит по имени, он считает неиспользуемыми, а несохранённых
   изменений не видит. Проверка `delete_assets` тоже не видит загрузку по имени.
 - Менять можно `Assets/` и встроенные пакеты. Остальные пакеты только читаются. Файлы только для чтения не меняются (`TOOL_FAILED`).
-- Одна команда меняет либо сцену, либо префабы. Шаг Undo команды, менявшей префаб, отбрасывается: файлы возвращаются из копий.
+- Одна команда, кроме пакета, меняет либо сцену, либо префабы. Шаг Undo команды, менявшей префаб, отбрасывается: файлы возвращаются из копий.
 - Префаб с отсутствующим скриптом не сохранить: ошибка называет объекты.
 - `execute_menu_item` — `Administrative`, выключен по умолчанию. Отказывает для `File/Exit`, `File/Quit`,
   `File/New Project`, `File/Open Project`, `Edit/Undo`, `Edit/Redo`. `list_menu_items` без префикса даёт стандартные меню.
@@ -201,7 +302,7 @@
 - в папке, которую создала команда, появились чужие файлы, а `includeLater` не передан;
 - журнал уже забыл более поздние команды: отменить их вместе с этой нельзя;
 - команда уже отменена, откачена после сбоя или ничего не изменила;
-- выключен уровень доступа любой из отменяемых команд, которая меняла файлы (`ACCESS_DENIED`). Самому `undo_operation` нужен
+- выключен уровень доступа любой из отменяемых команд, которая меняла файлы (`ACCESS_DENIED`). Кнопку Undo в окне уровни не ограничивают. Самому `undo_operation` нужен
   уровень `SceneWrite`.
 
 Поля ответа:
