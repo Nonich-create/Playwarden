@@ -18,7 +18,7 @@
   - повтора нет, отмена задевает и более поздние операции;
   - команды, выполненные до перезапуска редактора, не отменяются;
   - команды, выполненные в Edit Mode, не отменяются в Play Mode: сначала `exit_play_mode`;
-  - если файл после команды изменил кто-то другой, инструмент отказывает. С `includeLater` он вернёт файл, а заменённую
+  - если файл после команды изменил кто-то другой (или ассет изменён в редакторе и не сохранён), инструмент отказывает. С `includeLater` он вернёт файл, а заменённую
     версию сохранит и назовёт в поле `replacedFiles`;
   - чтобы вернуть файлы, нужны включённые уровни доступа тех команд, которые их изменили;
   - если команда сохранила сцену поверх файла другой сцены, отмена вернёт файл, но открытая сцена останется привязана
@@ -40,7 +40,7 @@
   На вызовы он отвечает быстро: в тестах 1–21 мс. Модальное окно останавливает главный поток: `get_editor_status` покажет это.
 - Если при старте Unity есть ошибки компиляции, он входит в Safe Mode и пакет не загружается. Тогда
   `get_editor_status` отдаёт из `Editor.log` только строки `error CS`.
-- Нет инструментов для создания UI, анимации, ландшафта, сборки и тестов проекта. См. [ROADMAP.md](ROADMAP.md).
+- Нет инструментов для создания UI, ландшафта, сборки и тестов проекта. См. [ROADMAP.md](ROADMAP.md).
 - Ассеты, префабы и скрипты:
   - ссылки на ассет ищутся в `Assets/`, во встроенных (embedded) и локальных (`file:`) пакетах и в несохранённых изменениях открытого,
     в остальных пакетах — нет; `find_unused_assets` приблизителен: он не видит ассеты, которые код грузит по имени;
@@ -182,6 +182,12 @@ Claude Code во всех папках. Тогда сессия вне прое�
 (`SceneWrite`); `revert_prefab_overrides`, `unpack_prefab` (`SceneWrite`, Edit Mode); `get_prefab_overrides` (`ReadOnly`).
 Объекты и компоненты внутри префаба меняют те же инструменты, что и в сцене: ссылка `Assets/E.prefab#/E/Weapon`.
 Файл префаба при этом требует `AssetWrite`.
+
+Анимация (категория `Animation`, подробности и примеры — [docs/animation.md](docs/animation.md)):
+`create_animation_clip`, `update_animation_clip`, `apply_animator_controller` (`AssetWrite`, Edit Mode); `set_animator` (`SceneWrite`, Edit Mode);
+`get_animation_clip`, `get_animator_controller` (`ReadOnly`); `validate_animation`, `preview_animation` (`ReadOnly`, Edit Mode; нужна графика).
+Контроллер описывается целиком одним вызовом и применяется как разница. Клипы моделей (`.fbx`) читаются, но не меняются (`CLIP_READ_ONLY`): `source` у `create_animation_clip` делает изменяемую копию.
+Пример: `create_animation_clip`, `apply_animator_controller`, `set_animator`, `validate_animation`, затем `preview_animation`.
 
 Скрипты и типы: `create_script`, `edit_script` (`ScriptWrite`, Edit Mode); `attach_script` (`SceneWrite`, Edit Mode; если скрипт
 ещё не скомпилирован, то и `ScriptWrite`); `find_types`, `get_type_info` (`ReadOnly`). Меню: `list_menu_items` (`ReadOnly`), `execute_menu_item` (`Administrative`).

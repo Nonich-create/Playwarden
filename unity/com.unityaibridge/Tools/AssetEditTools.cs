@@ -316,11 +316,9 @@ namespace UnityAiBridge.Tools
             context.CancellationToken.ThrowIfCancellationRequested();
             var deleted = paths.Select(AssetQueryTools.Describe).ToList();
             var hasScripts = paths.Any(AssetPaths.HasScripts);
-            foreach (var path in paths)
-            {
-                SavePending(path);
-                context.Files.Backup(path);
-            }
+            // All of them before the first copy: one whose changes cannot be saved stops the whole call.
+            SavePending(paths.ToArray());
+            paths.ForEach(context.Files.Backup);
 
             var failed = new List<string>();
             if (!AssetDatabase.DeleteAssets(paths.ToArray(), failed) || failed.Count > 0)
@@ -544,9 +542,12 @@ namespace UnityAiBridge.Tools
         /// Writes what is changed only in the memory of the editor, such as by the user in the Inspector. Otherwise the copies
         /// for the undo would not have it, and a restored file would take it away. Scenes are not saved.
         /// </summary>
-        private static void SavePending(string path)
+        /// <exception cref="ToolException">Unity has not saved one of them. Call this before the first copy and the first change.</exception>
+        internal static void SavePending(params string[] paths)
         {
-            foreach (var asset in AssetQueryTools.PathsOf(path).Where(p => !AssetDatabase.IsValidFolder(p)))
+            var assets = new HashSet<string>(paths.SelectMany(AssetQueryTools.PathsOf)
+                .Where(p => !AssetDatabase.IsValidFolder(p)));
+            foreach (var asset in assets)
             {
                 if (AssetDatabase.IsMainAssetAtPathLoaded(asset) && !asset.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
                 {
@@ -555,6 +556,25 @@ namespace UnityAiBridge.Tools
 
                 AssetDatabase.WriteImportSettingsIfDirty(asset);
             }
+
+            // Unity does not say that a save was refused: the objects just stay dirty.
+            var unsaved = Resources.FindObjectsOfTypeAll<Object>().Where(o => EditorUtility.IsPersistent(o) && EditorUtility.IsDirty(o) && CanBeSaved(o))
+                .Select(AssetDatabase.GetAssetPath).Where(assets.Contains).Distinct().ToList();
+            if (unsaved.Count > 0)
+            {
+                throw new ToolException(
+                    ToolErrorCodes.WrongEditorState,
+                    $"These files have changes made in the editor that are not saved, and Unity did not save them now: {string.Join(", ", unsaved.Take(MaxListed))}"
+                    + $"{(unsaved.Count > MaxListed ? $" and {unsaved.Count - MaxListed} more" : "")}. Going on would lose them, so nothing was changed.",
+                    "Version control or a script of the project may have refused the save; the reason may be in the Unity console. Ask the user to save or to discard these changes.");
+            }
+        }
+
+        // What an importer has made is never written into its file, so a change of it in the memory is nobody's work that could be kept.
+        private static bool CanBeSaved(Object target)
+        {
+            return target is AssetImporter || AssetDatabase.IsNativeAsset(target)
+                   || AssetDatabase.GetAssetPath(target).EndsWith(".prefab", StringComparison.OrdinalIgnoreCase);
         }
 
         private static Object Instantiate(Type type)
@@ -596,7 +616,7 @@ namespace UnityAiBridge.Tools
             return PropertyWrites.Compare(context, target, before);
         }
 
-        private static void Save(Object target, string path)
+        internal static void Save(Object target, string path)
         {
             AssetDatabase.SaveAssetIfDirty(target);
             if (EditorUtility.IsDirty(target))

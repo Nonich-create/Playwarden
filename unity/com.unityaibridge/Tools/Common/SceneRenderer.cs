@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using UnityEditor;
@@ -73,6 +74,39 @@ namespace UnityAiBridge.Tools
             }
         }
 
+        /// <summary>Hides everything but the object and its children while the action runs. The scene does not count as changed: these switches are never saved.</summary>
+        public static void DrawOnly(GameObject root, Action action)
+        {
+            var renderers = Object.FindObjectsByType<Renderer>(FindObjectsSortMode.None)
+                .Where(r => !r.forceRenderingOff && !r.transform.IsChildOf(root.transform)).ToList();
+            var terrains = Object.FindObjectsByType<Terrain>(FindObjectsSortMode.None)
+                .Where(t => !t.transform.IsChildOf(root.transform)).Select(t => (Terrain: t, t.drawHeightmap, t.drawTreesAndFoliage)).ToList();
+            try
+            {
+                renderers.ForEach(r => r.forceRenderingOff = true);
+                foreach (var (terrain, _, _) in terrains)
+                {
+                    terrain.drawHeightmap = false;
+                    terrain.drawTreesAndFoliage = false;
+                }
+
+                action();
+            }
+            finally
+            {
+                foreach (var renderer in renderers.Where(r => r != null))
+                {
+                    renderer.forceRenderingOff = false;
+                }
+
+                foreach (var (terrain, heightmap, trees) in terrains.Where(t => t.Terrain != null))
+                {
+                    terrain.drawHeightmap = heightmap;
+                    terrain.drawTreesAndFoliage = trees;
+                }
+            }
+        }
+
         /// <summary>Puts the camera where the whole sphere around the bounds is in the picture.</summary>
         /// <param name="yaw">Direction of the look around the vertical axis: 0 is along +Z, 90 along +X.</param>
         /// <param name="pitch">How steeply the camera looks down.</param>
@@ -124,12 +158,26 @@ namespace UnityAiBridge.Tools
             return BoundsOf(false, objects);
         }
 
+        /// <summary>
+        /// As <see cref="BoundsOf(GameObject[])"/>, for an object that has just been put into a pose: Unity updates the bounds of a skinned mesh
+        /// only later, and they need not hold the pose, so the mesh is made in its pose.
+        /// </summary>
+        public static Bounds? PosedBoundsOf(GameObject root)
+        {
+            return BoundsOf(root.GetComponentsInChildren<Renderer>(), root.GetComponentsInChildren<Terrain>(), true);
+        }
+
         /// <param name="includeInactive">Also count what would be visible if the objects and their children were active.</param>
         public static Bounds? BoundsOf(bool includeInactive, params GameObject[] objects)
         {
-            var renderers = objects.SelectMany(o => o.GetComponentsInChildren<Renderer>(includeInactive))
-                .Where(r => r.enabled).Select(r => r.bounds);
-            var terrains = objects.SelectMany(o => o.GetComponentsInChildren<Terrain>(includeInactive))
+            return BoundsOf(
+                objects.SelectMany(o => o.GetComponentsInChildren<Renderer>(includeInactive)), objects.SelectMany(o => o.GetComponentsInChildren<Terrain>(includeInactive)), false);
+        }
+
+        private static Bounds? BoundsOf(IEnumerable<Renderer> visible, IEnumerable<Terrain> ground, bool posed)
+        {
+            var renderers = visible.Where(r => r.enabled).Select(r => posed && r is SkinnedMeshRenderer skin && skin.sharedMesh != null ? BakedBounds(skin) : r.bounds);
+            var terrains = ground
                 .Where(t => t.enabled && t.terrainData != null)
                 .Select(t => new Bounds(t.terrainData.bounds.center + t.transform.position, t.terrainData.bounds.size));
             Bounds? all = null;
@@ -148,6 +196,30 @@ namespace UnityAiBridge.Tools
             }
 
             return all;
+        }
+
+        private static Bounds BakedBounds(SkinnedMeshRenderer skin)
+        {
+            var mesh = new Mesh();
+            try
+            {
+                skin.BakeMesh(mesh, true);
+                mesh.RecalculateBounds();
+                var matrix = skin.transform.localToWorldMatrix;
+                var corner = mesh.bounds.extents;
+                var bounds = new Bounds(matrix.MultiplyPoint3x4(mesh.bounds.center), Vector3.zero);
+                for (var i = 0; i < 8; i++)
+                {
+                    bounds.Encapsulate(matrix.MultiplyPoint3x4(
+                        mesh.bounds.center + new Vector3((i & 1) == 0 ? -corner.x : corner.x, (i & 2) == 0 ? -corner.y : corner.y, (i & 4) == 0 ? -corner.z : corner.z)));
+                }
+
+                return mesh.vertexCount == 0 ? skin.bounds : bounds;
+            }
+            finally
+            {
+                Object.DestroyImmediate(mesh);
+            }
         }
 
         /// <summary>Whether a Game View window is open.</summary>

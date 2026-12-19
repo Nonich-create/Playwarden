@@ -64,6 +64,7 @@ namespace UnityAiBridge.Editor.Tests
         [TearDown]
         public void TearDown()
         {
+            RefusedSave.Path = null;
             _bridge.Dispose();
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             AssetDatabase.DeleteAsset(Folder);
@@ -713,7 +714,82 @@ namespace UnityAiBridge.Editor.Tests
             Assert.That(Files(Folder), Is.EqualTo(before));
         }
 
+        // ----- changes that the user has not saved -----
+
+        [Test]
+        public void Work_that_Unity_refuses_to_save_stops_every_tool_before_it_changes_anything()
+        {
+            AssetDatabase.CreateFolder(Folder, "Art");
+            var other = MakeMaterial("Art/Other");
+            var path = MakeMaterial("Art/Wood");
+            var material = AssetDatabase.LoadAssetAtPath<Material>(path);
+            material.enableInstancing = true;
+            EditorUtility.SetDirty(material);
+            var before = Files(Folder);
+            RefusedSave.Path = path;
+
+            foreach (var (tool, args) in new (string, object)[]
+                     {
+                         ("set_asset_properties", new { asset = path, values = new { m_CustomRenderQueue = 2450 } }),
+                         ("copy_asset", new { asset = path, destination = Folder + "/Copy.mat" }),
+                         ("copy_asset", new { asset = Folder + "/Art", destination = Folder + "/Art2" }),
+                         ("move_asset", new { asset = path, destination = Folder + "/Moved.mat" }),
+                         ("delete_assets", new { assets = new[] { other, path } })
+                     })
+            {
+                var error = Fails(tool, args, ToolErrorCodes.WrongEditorState, path);
+                Assert.That(error.Message, Does.Contain("nothing was changed"), tool);
+                Assert.That(error.Hint, Does.Contain("Ask the user"), tool);
+                Assert.That(AssetDatabase.LoadAssetAtPath<Material>(path), Is.SameAs(material), tool);
+                Assert.That((material.enableInstancing, EditorUtility.IsDirty(material)), Is.EqualTo((true, true)), tool + ": the work is still there.");
+                Assert.That(Files(Folder), Is.EqualTo(before), tool);
+            }
+
+            RefusedSave.Path = null;
+            Ok("set_asset_properties", new { asset = path, values = new { m_CustomRenderQueue = 2450 } }, out _);
+        }
+
+        [Test]
+        public void Undo_does_not_lose_what_was_changed_later_in_the_editor_and_not_saved()
+        {
+            var path = MakeMaterial("Wood");
+            var id = Ok("set_asset_properties", new { asset = path, values = new { m_CustomRenderQueue = 2450 } }, out _);
+            var material = AssetDatabase.LoadAssetAtPath<Material>(path);
+            material.enableInstancing = true;
+            EditorUtility.SetDirty(material);
+            var undo = new OperationUndo(_bridge.Store.Journal, _bridge.Store.Files, _bridge.Policy);
+
+            var error = Assert.Throws<ToolException>(() => undo.Revert(id, false, false));
+
+            Assert.That(error.Message, Does.Contain(path).And.Contain("not saved"));
+            Assert.That((material.enableInstancing, EditorUtility.IsDirty(material), material.renderQueue), Is.EqualTo((true, true, 2450)));
+
+            RefusedSave.Path = path;
+            Assert.That(Assert.Throws<ToolException>(() => undo.Revert(id, true, false)).Message, Does.Contain("Nothing was undone"));
+            Assert.That((material.enableInstancing, EditorUtility.IsDirty(material), material.renderQueue), Is.EqualTo((true, true, 2450)));
+            RefusedSave.Path = null;
+
+            var report = undo.Revert(id, true, false);
+
+            AssetDatabase.Refresh();
+            material = AssetDatabase.LoadAssetAtPath<Material>(path);
+            Assert.That((material.enableInstancing, material.renderQueue == 2450), Is.EqualTo((false, false)));
+            var copy = File.ReadAllText(Full(report.ReplacedFiles.Single().KeptIn));
+            Assert.That(copy, Does.Contain("m_EnableInstancingVariants: 1"), "The copy has the work that was not saved.");
+        }
+
         // ----- helpers -----
+
+        // Refuses to save a file, as a version control system may do.
+        private sealed class RefusedSave : AssetModificationProcessor
+        {
+            public static string Path { get; set; }
+
+            private static string[] OnWillSaveAssets(string[] paths)
+            {
+                return paths.Where(p => p != Path).ToArray();
+            }
+        }
 
         private static List<(System.Reflection.MethodInfo, BridgeToolAttribute)> Candidates(Type type)
         {

@@ -29,8 +29,19 @@ namespace UnityAiBridge.Tools.InputBackend
         private static readonly PropertyInfo? FocusFlag =
             typeof(InputDevice).GetProperty("disabledWhileInBackground", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
 
+        // Without an EventSystem in the scene UI Toolkit takes its events itself, and while another window has the focus it leaves
+        // them in a queue until the user comes back. It does not when a remote device is connected, and this is what it asks.
+        private static readonly FieldInfo? RemoteFlag =
+            typeof(UnityEngine.UIElements.VisualElement).Assembly.GetType("UnityEngine.UIElements.DefaultEventSystem")
+                ?.GetField("IsEditorRemoteConnected", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+
+        private static readonly Func<bool> AlwaysConnected = () => true;
+
         // The object whose values were changed. The game may put another one in its place meanwhile.
         private static InputSettings? _settings;
+
+        // What UI Toolkit asked before. A reload of scripts sets it anew by itself.
+        private static Func<bool>? _isRemote;
 
         /// <summary>Tells the devices of the user from those that the game has made. Replaced by tests: batchmode has no real devices.</summary>
         internal static Func<InputDevice, bool> IsReal { get; set; } = device => device.native;
@@ -73,6 +84,7 @@ namespace UnityAiBridge.Tools.InputBackend
             Application.runInBackground = true;
             _settings.backgroundBehavior = Background;
             _settings.editorInputBehaviorInPlayMode = GameView;
+            WakeUiToolkit(true);
             foreach (var device in InputSystem.devices.Where(IsUsers).ToList())
             {
                 TurnOff(device, saved);
@@ -90,6 +102,7 @@ namespace UnityAiBridge.Tools.InputBackend
         {
             var saved = Load();
             SessionState.EraseString(Key);
+            WakeUiToolkit(false);
             if (saved == null)
             {
                 return;
@@ -124,6 +137,25 @@ namespace UnityAiBridge.Tools.InputBackend
             }
 
             ToolLog.Trace($"Input of the game is given back, {saved.Devices.Count} real devices are on: {reason}");
+        }
+
+        private static void WakeUiToolkit(bool awake)
+        {
+            if (awake && RemoteFlag?.GetValue(null) is Func<bool> before)
+            {
+                // Taken twice, it must not take its own answer for what was there.
+                _isRemote = ReferenceEquals(before, AlwaysConnected) ? _isRemote : before;
+                RemoteFlag.SetValue(null, AlwaysConnected);
+            }
+            else if (awake)
+            {
+                ToolLog.Trace("This version of UI Toolkit cannot be told to take input without the focus: a scene without an EventSystem may miss it.");
+            }
+            else if (_isRemote != null)
+            {
+                RemoteFlag!.SetValue(null, _isRemote);
+                _isRemote = null;
+            }
         }
 
         /// <summary>Runs the action as if the game had the focus, so that what it sends to the devices arrives.</summary>

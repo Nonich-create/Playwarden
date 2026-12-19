@@ -53,6 +53,7 @@ namespace UnityAiBridge.Protocol
         public const string AssetInUse = "ASSET_IN_USE";
         public const string AssetExists = "ASSET_EXISTS";
         public const string PrefabImmutable = "PREFAB_IMMUTABLE";
+        public const string ClipReadOnly = "CLIP_READ_ONLY";
     }
 
     public enum EditorState

@@ -9,6 +9,8 @@ using UnityAiBridge.Editor.Objects;
 using UnityAiBridge.Editor.Security;
 using UnityAiBridge.Sdk;
 using UnityEditor;
+using UnityEngine;
+using Object = UnityEngine.Object;
 
 namespace UnityAiBridge.Editor.Journal
 {
@@ -111,6 +113,11 @@ namespace UnityAiBridge.Editor.Journal
             var newestFirst = Enumerable.Reverse(later).Append(target).ToList();
             DemandAccess(newestFirst);
             RequireNoUnsavedPrefab(newestFirst);
+            var unsaved = FindUnsaved(newestFirst);
+            if (includeLater)
+            {
+                SaveUnsaved(unsaved);
+            }
 
             // Before the first change: a later change of a file is nowhere else.
             var (changedFiles, unrecorded, addedFiles) = _files.FindLaterChanges(newestFirst.Select(o => o.Entry.RequestId));
@@ -119,9 +126,9 @@ namespace UnityAiBridge.Editor.Journal
             var from = entry.UndoGroup ?? later.Select(o => o.Entry.UndoGroup).FirstOrDefault(g => g != null);
             others = from == null ? new List<UndoStep>() : others.Where(s => s.Group > from && !SelectionStep.IsMatch(s.Name)).ToList();
             var mayHaveOthers = steps == null && from != null && Undo.GetCurrentGroup() > from + 1;
-            if (!includeLater && (later.Count > 0 || others.Count > 0 || mayHaveOthers || changedFiles.Count > 0 || addedFiles.Count > 0))
+            if (!includeLater && (later.Count > 0 || others.Count > 0 || mayHaveOthers || changedFiles.Count > 0 || addedFiles.Count > 0 || unsaved.Count > 0))
             {
-                throw RefuseLater(entry, later, others, mayHaveOthers, changedFiles, addedFiles);
+                throw RefuseLater(entry, later, others, mayHaveOthers, changedFiles, addedFiles, unsaved);
             }
 
             if (from != null)
@@ -188,6 +195,43 @@ namespace UnityAiBridge.Editor.Journal
                     ToolErrorCodes.SceneDirty,
                     $"'{open}' is open in Prefab Mode with unsaved changes and cannot be restored. Nothing was undone.",
                     "Ask the user to save or to discard them.");
+            }
+        }
+
+        // Assets that somebody has changed in the editor after the commands, without saving. The files do not show it, and Unity drops
+        // such a change when the file is replaced. A command saves what it changes, so this is the work of somebody else.
+        private static List<string> FindUnsaved(IEnumerable<Operation> operations)
+        {
+            var files = new HashSet<string>(
+                operations.SelectMany(o => o.Files).Where(f => !f.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)), StringComparer.OrdinalIgnoreCase);
+            return files.Count == 0
+                ? new List<string>()
+                : Resources.FindObjectsOfTypeAll<Object>().Where(o => EditorUtility.IsPersistent(o) && EditorUtility.IsDirty(o))
+                    .Select(o => (Object: o, Path: AssetDatabase.GetAssetPath(o)))
+                    // What an importer has made cannot be saved at all.
+                    .Where(a => files.Contains(a.Path)
+                                && (AssetDatabase.IsNativeAsset(a.Object) || a.Path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)))
+                    .Select(a => a.Path).Distinct().ToList();
+        }
+
+        // Into the files, where the undo finds them as a later change and keeps a copy.
+        private static void SaveUnsaved(List<string> paths)
+        {
+            foreach (var path in paths)
+            {
+                AssetDatabase.SaveAssetIfDirty(new GUID(AssetDatabase.AssetPathToGUID(path)));
+                if (AssetDatabase.LoadAllAssetsAtPath(path).Any(o => o != null && EditorUtility.IsDirty(o)))
+                {
+                    throw new ToolException(
+                        ToolErrorCodes.WrongEditorState,
+                        $"'{path}' has changes made in the editor that are not saved, and Unity did not save them now, so no copy of them can be kept. Nothing was undone.",
+                        "Version control or a script of the project may have refused the save. Ask the user to save or to discard these changes.");
+                }
+            }
+
+            if (paths.Count > 0)
+            {
+                BridgeLog.Trace($"Changes that were not saved are written before the undo, to keep a copy of them: {Shorten(paths)}.");
             }
         }
 
@@ -280,7 +324,8 @@ namespace UnityAiBridge.Editor.Journal
         }
 
         private static ToolException RefuseLater(
-            JournalEntry entry, List<Operation> later, List<UndoStep> others, bool mayHaveOthers, List<string> changedFiles, List<string> addedFiles)
+            JournalEntry entry, List<Operation> later, List<UndoStep> others, bool mayHaveOthers, List<string> changedFiles, List<string> addedFiles,
+            List<string> unsaved)
         {
             var list = later.Select(o => $"{o.Entry.Tool} (request {o.Entry.RequestId})")
                 .Concat(others.Select(s => $"'{s.Name}' (made in the editor, not by a command)"))
@@ -307,12 +352,18 @@ namespace UnityAiBridge.Editor.Journal
                         + $"These files and their folders would stay: {Shorten(addedFiles)}.";
             }
 
+            if (unsaved.Count > 0)
+            {
+                text += " These assets were changed in the editor after the commands, such as by the user, and are not saved; "
+                        + $"the changes would be lost: {Shorten(unsaved)}.";
+            }
+
             return new ToolException(
                 ToolErrorCodes.InvalidArguments,
                 $"'{entry.Tool}' is not the last change.{text} Nothing was undone.",
                 "Changes are undone only in the reverse order. Repeat with includeLater: true if all of this may be lost"
-                + (others.Count > 0 || changedFiles.Count > 0 || addedFiles.Count > 0 ? "; ask the user first, because some of it may be the user's work." : ".")
-                + (changedFiles.Count > 0 ? " The present content of the files is copied then, and the answer names the copies." : ""));
+                + (others.Count > 0 || changedFiles.Count > 0 || addedFiles.Count > 0 || unsaved.Count > 0 ? "; ask the user first, because some of it may be the user's work." : ".")
+                + (changedFiles.Count > 0 || unsaved.Count > 0 ? " The present content of the files is copied then, and the answer names the copies." : ""));
         }
 
         private static string Shorten(List<string> list)
