@@ -24,7 +24,9 @@
   - если команда сохранила сцену поверх файла другой сцены, отмена вернёт файл, но открытая сцена останется привязана
     к нему: следующее сохранение снова его затрёт. Об этом предупредит поле `notes`;
   - полный список отказов — в [docs/protocol.md](docs/protocol.md), раздел «Отмена»;
-  - после отмены сцена может остаться помеченной как несохранённая.
+  - после отмены сцена может остаться помеченной как несохранённая;
+  - сцены, которые сохранил `unsaved: save` (`open_scene`, `create_scene`, `close_scene`), остаются сохранёнными: это работа
+    пользователя. Отмена `save_scene` возвращает прежний файл, а то, что было сохранено, оставляет копией, см. `replacedFiles`.
 - Если Claude Code запущен вне проекта Unity и открыт ровно один редактор, сервер берёт его без вопроса.
   Команды попадут в этот проект. См. «Какой редактор выбирает сервер».
 - Уровни доступа защищают от ошибок агента, а не от злого умысла. Агент с доступом к shell может обойти их, например
@@ -38,8 +40,18 @@
   На вызовы он отвечает быстро: в тестах 1–21 мс. Модальное окно останавливает главный поток: `get_editor_status` покажет это.
 - Если при старте Unity есть ошибки компиляции, он входит в Safe Mode и пакет не загружается. Тогда
   `get_editor_status` отдаёт из `Editor.log` только строки `error CS`.
-- Нет инструментов для ассетов, префабов, UI, анимации, ландшафта, сборки и тестов проекта.
-  См. [ROADMAP.md](ROADMAP.md).
+- Нет инструментов для UI, анимации, ландшафта, сборки и тестов проекта. См. [ROADMAP.md](ROADMAP.md).
+- Ассеты, префабы и скрипты:
+  - ссылки на ассет ищутся в `Assets/`, во встроенных (embedded) и локальных (`file:`) пакетах и в несохранённых изменениях открытого,
+    в остальных пакетах — нет; `find_unused_assets` приблизителен: он не видит ассеты, которые код грузит по имени;
+  - менять можно только `Assets/` и встроенные пакеты, остальные (из реестра, Git, локальные) только читаются;
+  - если в Prefab Mode есть несохранённые изменения, инструменты, которые закрыли бы этот префаб или взяли его файл, отказывают;
+  - префаб с отсутствующим скриптом изменить нельзя: Unity не сохранит его, ошибка называет объекты;
+  - одна команда меняет либо сцену, либо префабы, не то и другое;
+  - `execute_menu_item` требует уровень `Administrative`, он выключен по умолчанию. Инструмент отказывает для
+    `File/Exit`, `File/Quit`, `File/New Project`, `File/Open Project`, `Edit/Undo`, `Edit/Redo`;
+  - `list_menu_items` без префикса показывает только стандартные меню; пункты проекта видны с префиксом;
+  - скрипт с настоящими ошибками компиляции проверен только имитацией, на живой перезагрузке с ошибкой не проверялся.
 - Опубликованный exe занимает 76 МБ, если собирать командой `--self-contained false` без `-p:`. Причина и способ
   обойти — в разделе «Публикация сервера».
 
@@ -146,6 +158,26 @@ Claude Code во всех папках. Тогда сессия вне прое�
 
 `save_scene` требует уровень `AssetWrite`, `recompile` — `ScriptWrite`, оба работают только в Edit Mode. `save_scene` с новым
 `path` работает как «Сохранить как»: прежний файл сцены остаётся, файл по новому пути заменяется.
+
+Сцены: `list_scenes`, `open_scene`, `create_scene`, `close_scene`, `set_active_scene`. Объекты: `duplicate_game_objects`,
+`update_game_objects`, `set_selection`.
+
+Чтение ассетов (`ReadOnly`): `find_assets`, `get_asset`, `get_asset_dependencies`, `get_asset_references`,
+`find_unused_assets`. Изменение ассетов (`AssetWrite`, только Edit Mode): `create_folder`, `import_asset`, `create_asset`,
+`copy_asset`, `move_asset`, `delete_assets`, `set_asset_properties`, `set_import_settings`. Файлы возвращает `undo_operation`,
+с прежними guid. `delete_assets` отказывает с `ASSET_IN_USE` и списком мест, пока нет `force`.
+
+Префабы: `create_prefab`, `create_prefab_variant`, `apply_prefab_overrides` (`AssetWrite`); `instantiate_prefab`
+(`SceneWrite`); `revert_prefab_overrides`, `unpack_prefab` (`SceneWrite`, Edit Mode); `get_prefab_overrides` (`ReadOnly`).
+Объекты и компоненты внутри префаба меняют те же инструменты, что и в сцене: ссылка `Assets/E.prefab#/E/Weapon`.
+Файл префаба при этом требует `AssetWrite`.
+
+Скрипты и типы: `create_script`, `edit_script` (`ScriptWrite`, Edit Mode); `attach_script` (`SceneWrite`, Edit Mode; если скрипт
+ещё не скомпилирован, то и `ScriptWrite`); `find_types`, `get_type_info` (`ReadOnly`). Меню: `list_menu_items` (`ReadOnly`), `execute_menu_item` (`Administrative`).
+
+Уровни по коду: `open_scene`, `close_scene`, `set_active_scene` — `SceneWrite` (Edit Mode), `create_scene` — `AssetWrite`.
+Если нужен файл `.cs` или `.dll`, `import_asset`, `copy_asset`, `move_asset` и `delete_assets` ещё требуют `ScriptWrite`.
+Пример: `create_script`, затем `attach_script` с `target` и путём файла: он дождётся компиляции или назовёт её ошибки.
 
 Пример из пакета (Samples~/CustomTool): `generate_forest`. Схемы и описания параметров агент берёт из списка
 инструментов MCP. Объект указывается параметром `target`: `id`, путь `/Root/Child` (с индексом `/Root/Child[1]`),

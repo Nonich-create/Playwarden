@@ -31,5 +31,9 @@ namespace UnityAiBridge.Sdk
         public const string AccessDenied = "ACCESS_DENIED";
         public const string WrongEditorState = "WRONG_EDITOR_STATE";
         public const string ToolFailed = "TOOL_FAILED";
+        public const string SceneDirty = "SCENE_DIRTY";
+        public const string AssetInUse = "ASSET_IN_USE";
+        public const string AssetExists = "ASSET_EXISTS";
+        public const string PrefabImmutable = "PREFAB_IMMUTABLE";
     }
 }

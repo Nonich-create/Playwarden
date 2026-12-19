@@ -98,6 +98,13 @@ namespace UnityAiBridge.Editor.Registry
             return returned as ToolResult ?? ToolResult.Ok(returned);
         }
 
+        /// <summary>Checks a level that a running call turned out to need, see <see cref="ToolContext.Demand"/>.</summary>
+        /// <exception cref="ToolException">The user does not allow it.</exception>
+        public void Demand(string toolName, AccessLevel level)
+        {
+            _policy.Demand(toolName, level);
+        }
+
         internal static void CheckMode(ToolDefinition tool, bool isPlaying)
         {
             if ((tool.Modes & (isPlaying ? ToolModes.Play : ToolModes.Edit)) == 0)

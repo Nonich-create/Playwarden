@@ -56,10 +56,17 @@ namespace UnityAiBridge.Editor.Security
                 : default;
             if (what != null)
             {
-                throw new ToolException(
-                    ToolErrorCodes.AccessDenied,
-                    $"Tool '{tool.Name}' is not allowed: the {what} '{name}' is turned off.",
-                    $"Only the user can turn it on: Unity Preferences > AI Bridge > {name}.");
+                throw Denied($"Tool '{tool.Name}' is not allowed: the {what} '{name}' is turned off.", name);
+            }
+        }
+
+        /// <summary>For a level above that of the tool, which the call turned out to need.</summary>
+        /// <exception cref="ToolException">The level is turned off; the message names the switch.</exception>
+        public void Demand(string toolName, AccessLevel level)
+        {
+            if (!IsLevelEnabled(level))
+            {
+                throw Denied($"This call of '{toolName}' is not allowed: it needs the access level '{level}', which is turned off.", level.ToString());
             }
         }
 
@@ -76,6 +83,12 @@ namespace UnityAiBridge.Editor.Security
         public void SetTool(string toolName, bool enabled)
         {
             Change(rules => Toggle(rules.DisabledTools, toolName, !enabled), $"tool '{toolName}'", enabled);
+        }
+
+        private static ToolException Denied(string message, string name)
+        {
+            return new ToolException(
+                ToolErrorCodes.AccessDenied, message, $"Only the user can turn it on: Unity Preferences > AI Bridge > {name}.");
         }
 
         private static bool Toggle<T>(HashSet<T> set, T item, bool include)

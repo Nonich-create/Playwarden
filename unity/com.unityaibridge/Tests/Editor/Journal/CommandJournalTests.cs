@@ -353,6 +353,7 @@ namespace UnityAiBridge.Editor.Tests.Journal
         {
             Journal.Start("r0", "plant", null, false, 3, AccessLevel.SceneWrite);
             Journal.Start("r1", "plant", null, true, 4, AccessLevel.AssetWrite);
+            Journal.AddDemanded("r1", AccessLevel.ScriptWrite);
             Journal.Finish("r1", CommandStatus.Failed, Failure("r1", ErrorCodes.ToolFailed, "No"), true);
             Journal.TryGet("r1", out var before);
 

@@ -37,19 +37,23 @@ namespace UnityAiBridge.Editor.Tests.Journal
         private static int _number;
 
         private readonly long _maxBytes;
+        private readonly string _realProject;
 
-        public TestStore(long maxBytes = CommandJournal.DefaultMaxBytes)
+        /// <param name="realProject">The folder of the open project, for tools that change its assets; by default a folder that plays it.</param>
+        public TestStore(long maxBytes = CommandJournal.DefaultMaxBytes, string realProject = null)
             : this(
                 Path.Combine(Path.GetTempPath(), "UnityAiBridge.tests", Path.GetRandomFileName()),
                 Unused($"UnityAiBridge.tests.completions.{++_number}"),
                 "session-1",
-                maxBytes)
+                maxBytes,
+                realProject)
         {
         }
 
         /// <summary>Opens what an earlier domain has left, without clearing anything.</summary>
-        public TestStore(string root, string key, string editorSessionId, long maxBytes = CommandJournal.DefaultMaxBytes)
+        public TestStore(string root, string key, string editorSessionId, long maxBytes = CommandJournal.DefaultMaxBytes, string realProject = null)
         {
+            _realProject = realProject;
             Root = root;
             Key = key;
             _maxBytes = maxBytes;
@@ -66,8 +70,8 @@ namespace UnityAiBridge.Editor.Tests.Journal
 
         public string BackupsDirectory => Path.Combine(DataDirectory, "backups");
 
-        /// <summary>A folder that plays the Unity project for <see cref="Files"/>.</summary>
-        public string ProjectRoot => Path.Combine(Root, "project");
+        /// <summary>The Unity project for <see cref="Files"/>: a folder that plays it, or the real one.</summary>
+        public string ProjectRoot => _realProject ?? Path.Combine(Root, "project");
 
         /// <summary>The clock of the deadlines of waiting operations.</summary>
         public DateTime Now { get; set; } = new DateTime(2026, 12, 18, 12, 0, 0, DateTimeKind.Utc);
@@ -124,7 +128,7 @@ namespace UnityAiBridge.Editor.Tests.Journal
         {
             Journal = new CommandJournal(DataDirectory, editorSessionId, _maxBytes);
             Completions = new CompletionRunner(Key, () => Now);
-            Files = new FileBackupService(ProjectRoot, BackupsDirectory, OpenFiles);
+            Files = new FileBackupService(ProjectRoot, BackupsDirectory, _realProject == null ? OpenFiles : null);
         }
     }
 }

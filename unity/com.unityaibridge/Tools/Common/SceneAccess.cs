@@ -144,7 +144,64 @@ namespace UnityAiBridge.Tools
             return _persistent;
         }
 
-        /// <summary>Tools that change objects work with the open scenes, not with assets.</summary>
+        /// <summary>
+        /// The object to change for one that a reference has led to. Inside of a prefab file it is another one: that of the loaded
+        /// contents, which are saved when the tool has succeeded. Call it for every object that gets a change or a child.
+        /// </summary>
+        /// <exception cref="ToolException">The object cannot be changed. Nothing was changed.</exception>
+        public static T Editable<T>(ToolContext context, T found, string reference)
+            where T : Object
+        {
+            var editable = context.Prefabs.Edit(found);
+            RequireSceneObject(editable is Component component ? component.gameObject : (GameObject)(Object)editable, reference);
+            return editable;
+        }
+
+        /// <summary>The checks of <see cref="Editable{T}"/> alone, for a tool that has to wait before it changes the object.</summary>
+        /// <exception cref="ToolException">The object cannot be changed.</exception>
+        public static void RequireEditable(ToolContext context, GameObject found, string reference)
+        {
+            if (EditorUtility.IsPersistent(found))
+            {
+                context.Prefabs.Check(AssetDatabase.GetAssetPath(found));
+            }
+            else
+            {
+                RequireSceneObject(found, reference);
+            }
+        }
+
+        /// <summary>The object is in the contents of a prefab that a tool changes, not in a scene and not in Prefab Mode of the user.</summary>
+        public static bool IsInPrefab(GameObject go)
+        {
+            return go.scene.IsValid() && EditorSceneManager.IsPreviewScene(go.scene) && PrefabStageUtility.GetPrefabStage(go) == null;
+        }
+
+        /// <summary>The root of a prefab that a tool changes. It cannot be deleted, renamed or moved below another object.</summary>
+        public static bool IsPrefabRoot(GameObject go)
+        {
+            return go.transform.parent == null && IsInPrefab(go);
+        }
+
+        /// <exception cref="ToolException">One of the objects is inside of a prefab, and the other one is not in the same.</exception>
+        public static void RequireSamePlace(GameObject go, GameObject parent, string parentReference)
+        {
+            if (go.scene != parent.scene && (IsInPrefab(go) || IsInPrefab(parent)))
+            {
+                throw new ToolException(
+                    ToolErrorCodes.InvalidArguments,
+                    $"'{parentReference}' cannot be the parent: '{go.name}' is not in the same {(IsInPrefab(parent) ? "prefab" : "scene")}.",
+                    "To put a scene object into a prefab, make a prefab of it with create_prefab and place that with instantiate_prefab.");
+            }
+        }
+
+        /// <summary>Also for an object in a prefab file, where Unity takes everything for inactive.</summary>
+        public static bool IsActive(GameObject go)
+        {
+            return EditorUtility.IsPersistent(go) ? go.GetComponentsInParent<Transform>(true).All(t => t.gameObject.activeSelf) : go.activeInHierarchy;
+        }
+
+        /// <summary>For tools that work with the open scenes, not with assets.</summary>
         /// <exception cref="ToolException">The object is an asset, such as a prefab.</exception>
         public static void RequireSceneObject(GameObject go, string reference)
         {
@@ -153,7 +210,7 @@ namespace UnityAiBridge.Tools
                 throw new ToolException(
                     ToolErrorCodes.InvalidArguments,
                     $"'{reference}' is an asset ({AssetDatabase.GetAssetPath(go)}), not an object of an open scene.",
-                    "Place an instance of the prefab in the scene and change that.");
+                    "Place an instance of the prefab in the scene and use that.");
             }
         }
 

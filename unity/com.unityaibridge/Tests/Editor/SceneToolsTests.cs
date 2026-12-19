@@ -962,6 +962,103 @@ namespace UnityAiBridge.Editor.Tests
             Assert.That(GameObject.Find("Theirs"), Is.Not.Null);
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void Undo_of_save_scene_keeps_the_work_of_the_user_that_was_saved_with_it(bool existed)
+        {
+            EnsureFolder();
+            var path = Folder + "/Forest.unity";
+            var full = Path.Combine(ProjectRoot(), path);
+            if (existed)
+            {
+                Assert.That(EditorSceneManager.SaveScene(SceneManager.GetActiveScene(), path), Is.True);
+            }
+
+            var before = existed ? File.ReadAllText(full) : null;
+            new GameObject("Users");
+            EditorSceneManager.MarkSceneDirty(SceneManager.GetActiveScene());
+            using var bridge = new DispatcherHarness(PrefsKey, Candidates("save_scene"), ProjectRoot());
+            bridge.Enqueue("r1", "save_scene", new JObject { ["path"] = path });
+            bridge.Update(3);
+            Assert.That(bridge.Results.Single().Ok, Is.True, bridge.Results.Single().Error?.Message);
+
+            // The file is the only place of that work now.
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            var report = new OperationUndo(bridge.Store.Journal, bridge.Store.Files, bridge.Policy).Revert("r1", false, false);
+
+            Assert.That(File.Exists(full) ? File.ReadAllText(full) : null, Is.EqualTo(before));
+            Assert.That(report.ReplacedFiles.Single().Path, Is.EqualTo(path));
+            Assert.That(File.ReadAllText(report.ReplacedFiles.Single().KeptIn), Does.Contain("m_Name: Users"));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void Scene_that_is_open_does_not_look_saved_after_the_undo_of_its_file(bool existed)
+        {
+            EnsureFolder();
+            var path = Folder + "/Forest.unity";
+            if (existed)
+            {
+                Assert.That(EditorSceneManager.SaveScene(SceneManager.GetActiveScene(), path), Is.True);
+            }
+
+            new GameObject("Users");
+            EditorSceneManager.MarkSceneDirty(SceneManager.GetActiveScene());
+            using var bridge = new DispatcherHarness(PrefsKey, Candidates("save_scene"), ProjectRoot());
+            bridge.Enqueue("r1", "save_scene", new JObject { ["path"] = path });
+            bridge.Update(3);
+            Assert.That(SceneManager.GetActiveScene().isDirty, Is.False, bridge.Results.Single().Error?.Message);
+
+            new OperationUndo(bridge.Store.Journal, bridge.Store.Files, bridge.Policy).Revert("r1", false, false);
+            AssetDatabase.Refresh();
+
+            Assert.That(GameObject.Find("Users"), Is.Not.Null);
+            Assert.That(SceneManager.GetActiveScene().isDirty, Is.True, "Unity asks before it closes the scene.");
+        }
+
+        [Test]
+        public void Save_scene_without_unsaved_changes_leaves_no_copy_after_the_undo()
+        {
+            EnsureFolder();
+            new GameObject("Saved");
+            Assert.That(EditorSceneManager.SaveScene(SceneManager.GetActiveScene(), Folder + "/Forest.unity"), Is.True);
+            SceneTools.SaveScene(_context, path: Folder + "/Other.unity");
+            _backups.RecordOutcome("r1");
+            var replaced = new List<ReplacedFile>();
+
+            _backups.Restore("r1", replaced);
+
+            Assert.That(replaced, Is.Empty, "Everything in it is in the first file too.");
+        }
+
+        [Test]
+        public void Save_scene_does_not_write_over_a_read_only_file_or_into_a_package_of_another_place()
+        {
+            EnsureFolder();
+            var path = Folder + "/Forest.unity";
+            var full = Path.Combine(ProjectRoot(), path);
+            Assert.That(EditorSceneManager.SaveScene(SceneManager.GetActiveScene(), path), Is.True);
+            GameObjectTools.CreateGameObject(_context, name: "Added");
+            var before = File.ReadAllText(full);
+            File.SetAttributes(full, FileAttributes.ReadOnly);
+            try
+            {
+                var error = Assert.Throws<ToolException>(() => SceneTools.SaveScene(_context));
+                Assert.That(error.Message, Does.Contain(path).And.Contain("read-only"));
+                Assert.That(File.GetAttributes(full).HasFlag(FileAttributes.ReadOnly), Is.True);
+                Assert.That(File.ReadAllText(full), Is.EqualTo(before));
+            }
+            finally
+            {
+                File.SetAttributes(full, FileAttributes.Normal);
+            }
+
+            var package = Assert.Throws<ToolException>(() => SceneTools.SaveScene(_context, path: "Packages/com.unityaibridge/Forest.unity"));
+            Assert.That(package.Message, Does.Contain("installed from another place"));
+            Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(path));
+            Assert.That(_backups.GetChanges("r1"), Is.Empty);
+        }
+
         [Test]
         public void Save_scene_refuses_a_bad_path_and_saves_nothing()
         {
@@ -1037,6 +1134,13 @@ namespace UnityAiBridge.Editor.Tests
             return ToolRegistry.Build(TypeCache.GetMethodsWithAttribute<BridgeToolAttribute>()
                 .Where(m => m.Module.Assembly.GetName().Name == "UnityAiBridge.Tools")
                 .Select(m => (m, (BridgeToolAttribute)System.Attribute.GetCustomAttribute(m, typeof(BridgeToolAttribute)))));
+        }
+
+        private static IEnumerable<(System.Reflection.MethodInfo, BridgeToolAttribute)> Candidates(string tool)
+        {
+            return TypeCache.GetMethodsWithAttribute<BridgeToolAttribute>()
+                .Select(m => (m, (BridgeToolAttribute)System.Attribute.GetCustomAttribute(m, typeof(BridgeToolAttribute))))
+                .Where(c => c.Item2.Name == tool);
         }
 
         private static GameObject Child(string name, Transform parent)

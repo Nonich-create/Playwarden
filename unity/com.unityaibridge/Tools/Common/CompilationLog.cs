@@ -35,6 +35,9 @@ namespace UnityAiBridge.Tools
         /// <summary>Grows with every compilation since the editor was started.</summary>
         public int Number { get; set; }
 
+        /// <summary>UTC. A file that has changed later may not be in it. The earliest time when it is not known.</summary>
+        public DateTime Started { get; set; }
+
         /// <summary>UTC.</summary>
         public DateTime Finished { get; set; }
 
@@ -58,9 +61,10 @@ namespace UnityAiBridge.Tools
         private static readonly Regex Position = new Regex(@"^.*?\(\d+,\d+\):\s*(error|warning)\s+", RegexOptions.Singleline);
 
         private static readonly List<CompilerIssue> Reported = new List<CompilerIssue>();
+        private static DateTime _started;
 
-        /// <summary>Another one after every domain reload.</summary>
-        public static string DomainId { get; } = Guid.NewGuid().ToString("N");
+        /// <summary>Another one after every domain reload. Set only by tests, which play a reload.</summary>
+        public static string DomainId { get; internal set; } = Guid.NewGuid().ToString("N");
 
         /// <summary>Null when nothing was compiled since the editor was started.</summary>
         public static CompilationRecord? Last
@@ -95,11 +99,12 @@ namespace UnityAiBridge.Tools
             };
         }
 
-        internal static CompilationRecord Summarize(IReadOnlyList<CompilerIssue> issues, int number, DateTime finished)
+        internal static CompilationRecord Summarize(IReadOnlyList<CompilerIssue> issues, int number, DateTime finished, DateTime started = default)
         {
             return new CompilationRecord
             {
                 Number = number,
+                Started = started,
                 Finished = finished,
                 ErrorCount = issues.Count(i => i.IsError),
                 WarningCount = issues.Count(i => !i.IsError),
@@ -110,7 +115,11 @@ namespace UnityAiBridge.Tools
         [InitializeOnLoadMethod]
         private static void Subscribe()
         {
-            CompilationPipeline.compilationStarted += _ => Reported.Clear();
+            CompilationPipeline.compilationStarted += _ =>
+            {
+                Reported.Clear();
+                _started = DateTime.UtcNow;
+            };
             CompilationPipeline.assemblyCompilationFinished += (path, messages) =>
                 Reported.AddRange(messages
                     .Where(m => m.type == CompilerMessageType.Error || m.type == CompilerMessageType.Warning)
@@ -120,7 +129,7 @@ namespace UnityAiBridge.Tools
 
         private static void Save()
         {
-            var record = Summarize(Reported, (Last?.Number ?? 0) + 1, DateTime.UtcNow);
+            var record = Summarize(Reported, (Last?.Number ?? 0) + 1, DateTime.UtcNow, _started);
             SessionState.SetString(Key, JObject.FromObject(record, Serializer()).ToString(Formatting.None));
         }
 

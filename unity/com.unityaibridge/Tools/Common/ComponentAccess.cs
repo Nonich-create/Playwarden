@@ -127,7 +127,8 @@ namespace UnityAiBridge.Tools
             }
         }
 
-        private static IEnumerable<Type> Required(Type type)
+        /// <summary>What <see cref="RequireComponent"/> of the class and of its base classes names.</summary>
+        public static IEnumerable<Type> Required(Type type)
         {
             return type.GetCustomAttributes(typeof(RequireComponent), true).Cast<RequireComponent>()
                 .SelectMany(r => new[] { r.m_Type0, r.m_Type1, r.m_Type2 }).Where(t => t != null);
@@ -139,8 +140,9 @@ namespace UnityAiBridge.Tools
                    + $"{(components.Count > MaxNames ? ", ..." : "")}.";
         }
 
-        // Unity gives the reason of a refusal only in the console.
-        private static string ReasonOf(Action action)
+        /// <summary>Unity gives the reason of a refusal only in the console.</summary>
+        /// <returns>The end of a sentence: ": " and the first message, or a full stop.</returns>
+        public static string ReasonOf(Action action)
         {
             string? first = null;
             void Listen(string message, string stackTrace, LogType type)

@@ -29,6 +29,9 @@ namespace UnityAiBridge.Editor.Journal
         /// <summary>The level of the tool; null in a record of an older version.</summary>
         public AccessLevel? Access { get; set; }
 
+        /// <summary>The levels that the call needed besides that of the tool; null when there are none.</summary>
+        public IReadOnlyList<AccessLevel>? Demanded { get; set; }
+
         /// <summary>
         /// The place of the command in the order of their start. The file does not give it: a record that is
         /// carried over a rotation comes after those of later commands. Null only in a record of an older version.
@@ -289,6 +292,21 @@ namespace UnityAiBridge.Editor.Journal
                 requestId,
                 entry => entry.Status = CommandStatus.Waiting,
                 entry => new Record(entry) { Completion = completionType, Deadline = deadline },
+                null);
+        }
+
+        /// <summary>Writes that the running call needs one more level. An undo will need it too. Never throws.</summary>
+        public void AddDemanded(string requestId, AccessLevel level)
+        {
+            if (TryGet(requestId, out var known) && (known.Access == level || known.Demanded?.Contains(level) == true))
+            {
+                return;
+            }
+
+            Change(
+                requestId,
+                entry => entry.Demanded = (entry.Demanded ?? Array.Empty<AccessLevel>()).Append(level).ToList(),
+                entry => new Record(entry),
                 null);
         }
 

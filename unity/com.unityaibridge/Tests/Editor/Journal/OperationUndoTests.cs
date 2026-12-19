@@ -39,8 +39,13 @@ namespace UnityAiBridge.Editor.Tests.Journal
                 ToolTestHelper.Candidate(typeof(Methods), nameof(Methods.MakeAndWrite)),
                 ToolTestHelper.Candidate(typeof(Methods), nameof(Methods.WriteSlowly)),
                 ToolTestHelper.Candidate(typeof(Methods), nameof(Methods.WriteAndHang)),
+                ToolTestHelper.Candidate(typeof(Methods), nameof(Methods.CopySlowly)),
                 ToolTestHelper.Candidate(
                     typeof(Methods), nameof(Methods.WriteText), new BridgeToolAttribute("WriteAsset", "Test tool") { Access = AccessLevel.AssetWrite }),
+                ToolTestHelper.Candidate(
+                    typeof(Methods), nameof(Methods.WriteScript), new BridgeToolAttribute("WriteScript", "Test tool") { Access = AccessLevel.AssetWrite }),
+                ToolTestHelper.Candidate(
+                    typeof(Methods), nameof(Methods.WriteScript), new BridgeToolAttribute("ReadAndWriteScript", "Test tool") { Access = AccessLevel.ReadOnly }),
                 Plain(nameof(Methods.Steer)),
                 Plain(nameof(Methods.WriteAndFail)),
                 Plain(nameof(Methods.SteerSlowly))
@@ -643,12 +648,14 @@ namespace UnityAiBridge.Editor.Tests.Journal
             Assert.That(Names(), Is.Empty);
         }
 
-        [TestCase("fails")]
-        [TestCase("times out")]
-        [TestCase("is cancelled")]
-        public void Long_operation_without_changes_tells_nothing_about_them(string end)
+        [TestCase("fails", nameof(Methods.SteerSlowly))]
+        [TestCase("times out", nameof(Methods.SteerSlowly))]
+        [TestCase("is cancelled", nameof(Methods.SteerSlowly))]
+        [TestCase("fails", nameof(Methods.CopySlowly))]
+        public void Long_operation_without_changes_tells_nothing_about_them(string end, string tool)
         {
-            Run("r1", nameof(Methods.SteerSlowly), "a");
+            File.WriteAllText(Full(File1), "first");
+            Run("r1", tool, "a");
             End(end, 1);
 
             var error = _bridge.Results.Single().Error;
@@ -676,6 +683,46 @@ namespace UnityAiBridge.Editor.Tests.Journal
 
             _bridge.Policy.SetLevel(AccessLevel.AssetWrite, true);
             Assert.That(Revert("r1", true).Undone.Count, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void Level_demanded_by_the_call_is_refused_before_a_change_and_is_needed_by_the_undo_after_a_reload()
+        {
+            File.WriteAllText(Full(File1), "first");
+            _bridge.Policy.SetLevel(AccessLevel.ScriptWrite, false);
+            Run("r1", "WriteScript", "second");
+            Assert.That(_bridge.Results.Single().Error.Code, Is.EqualTo(ToolErrorCodes.AccessDenied));
+            Assert.That(Read(File1), Is.EqualTo("first"));
+
+            _bridge.Policy.SetLevel(AccessLevel.ScriptWrite, true);
+            Run("r2", "WriteScript", "second");
+            Assert.That(Read(File1), Is.EqualTo("second"));
+            Assert.That(_bridge.Entry("r2").Demanded, Is.EqualTo(new[] { AccessLevel.ScriptWrite }), "Once, although it was demanded twice.");
+            _bridge.Reload();
+
+            foreach (var level in new[] { AccessLevel.ScriptWrite, AccessLevel.AssetWrite })
+            {
+                _bridge.Policy.SetLevel(level, false);
+                var refusal = Refusal("r2");
+                Assert.That(refusal.Code, Is.EqualTo(ToolErrorCodes.AccessDenied));
+                Assert.That(refusal.Message, Does.Contain($"access level '{level}' is turned off"));
+                _bridge.Policy.SetLevel(level, true);
+            }
+
+            Revert("r2");
+            Assert.That(Read(File1), Is.EqualTo("first"));
+        }
+
+        [Test]
+        public void Tool_that_is_declared_to_only_read_cannot_demand_more()
+        {
+            File.WriteAllText(Full(File1), "first");
+            LogAssert.Expect(LogType.Error, new Regex("is declared ReadOnly"));
+
+            Run("r1", "ReadAndWriteScript", "second");
+
+            Assert.That(_bridge.Results.Single().Ok, Is.False);
+            Assert.That(Read(File1), Is.EqualTo("first"));
         }
 
         [Test]
@@ -965,6 +1012,13 @@ namespace UnityAiBridge.Editor.Tests.Journal
                 return new { Name = name };
             }
 
+            public static object WriteScript(ToolContext context, string name)
+            {
+                context.Demand(AccessLevel.ScriptWrite);
+                context.Demand(AccessLevel.ScriptWrite);
+                return WriteText(context, name);
+            }
+
             public static object WriteInFolder(ToolContext context, string name)
             {
                 const string folder = "Assets/New";
@@ -994,6 +1048,13 @@ namespace UnityAiBridge.Editor.Tests.Journal
             public static ToolResult WriteSlowly(ToolContext context, string name)
             {
                 WriteText(context, name);
+                return SteerSlowly(name);
+            }
+
+            // The change itself does not happen.
+            public static ToolResult CopySlowly(ToolContext context, string name)
+            {
+                context.Files.Backup(File1);
                 return SteerSlowly(name);
             }
 

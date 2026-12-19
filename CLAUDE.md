@@ -92,6 +92,16 @@ E2E требует закрытого `unity/TestProject`, открывает о
 - `SceneView.camera` и `cameraDistance` обновляются, только когда окно рисуется: для скрытой вкладки брать `pivot`, `rotation`,
   `size` и `orthographic`. Интерфейс перед снимком перестраивать через `Canvas.ForceUpdateCanvases()`.
 - После `SaveScene` поверх чужого файла Unity не возвращает сцене прежний путь.
+- `AssetDatabase.AssetPathToGUID` отвечает и для удалённых ассетов: проверять `AssetPathExists`. Сломанный префаб — `BrokenPrefabAsset`
+  без ошибки импорта. Запись `.cs` или `.dll` в Assets из теста может запустить компиляцию: прятать в папку `Name~`.
+  Тестовый раннер задерживает компиляцию: `isCompiling` может остаться true, ждать его нельзя, только `WaitForDomainReload`.
+- Открытие или создание любой сцены и вход в Play Mode закрывают Prefab Mode модальным вопросом: сначала `PrefabMode.RequireSaved`.
+- Работу пользователя, которую инструмент сохраняет за него (`unsaved: save`), не журналировать: отмена стёрла бы её.
+  Если она попадает в один файл с изменением инструмента, вызвать `Files.KeepOnUndo`.
+- Объекты копировать через `GameObjectUtility.DuplicateGameObject`: `Object.Instantiate` рвёт связь с префабом.
+- `EditorUtility.CollectDependencies` не возвращает `LightingDataAsset`.
+- `RequestScriptCompilation` прерывает идущую компиляцию; классы остаются старыми до перезагрузки домена.
+- `ScriptAttachTests` без `ScriptCompilationTests` в одном фильтре может сорвать прогон: оставленная компиляция перезагружает домен.
 - Процессы Unity останавливать только те, что запущены этой работой, по их id.
 
 ## Не проверено

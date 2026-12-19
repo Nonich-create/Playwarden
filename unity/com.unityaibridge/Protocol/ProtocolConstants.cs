@@ -47,6 +47,10 @@ namespace UnityAiBridge.Protocol
         public const string OutcomeUnknown = "OUTCOME_UNKNOWN";
         public const string ToolFailed = "TOOL_FAILED";
         public const string ProtocolMismatch = "PROTOCOL_MISMATCH";
+        public const string SceneDirty = "SCENE_DIRTY";
+        public const string AssetInUse = "ASSET_IN_USE";
+        public const string AssetExists = "ASSET_EXISTS";
+        public const string PrefabImmutable = "PREFAB_IMMUTABLE";
     }
 
     public enum EditorState
