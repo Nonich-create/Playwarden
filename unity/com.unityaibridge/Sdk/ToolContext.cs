@@ -9,6 +9,7 @@ namespace UnityAiBridge.Sdk
     public sealed class ToolContext
     {
         private readonly Action<float, string?>? _progress;
+        private readonly IMemberAccessor? _members;
 
         internal ToolContext(
             string requestId,
@@ -18,7 +19,21 @@ namespace UnityAiBridge.Sdk
             IFileJournal files,
             Action<float, string?>? progress,
             CancellationToken cancellationToken)
+            : this(requestId, objects, properties, types, files, progress, cancellationToken, null)
         {
+        }
+
+        internal ToolContext(
+            string requestId,
+            IObjectResolver objects,
+            IPropertyAccessor properties,
+            ITypeResolver types,
+            IFileJournal files,
+            Action<float, string?>? progress,
+            CancellationToken cancellationToken,
+            IMemberAccessor? members)
+        {
+            _members = members;
             RequestId = requestId;
             Objects = objects;
             Properties = properties;
@@ -43,6 +58,10 @@ namespace UnityAiBridge.Sdk
         public ITypeResolver Types { get; }
 
         public IFileJournal Files { get; }
+
+        /// <summary>Members of live objects, for tools of the game in Play Mode.</summary>
+        public IMemberAccessor Members =>
+            _members ?? throw new InvalidOperationException("This call has no member accessor.");
 
         /// <param name="value">Done part of the work, from 0 to 1.</param>
         /// <param name="message">What is being done now.</param>

@@ -13,6 +13,7 @@ namespace UnityAiBridge.Tools
     internal static class SceneRenderer
     {
         private const int Samples = 4;
+        private static string? _loggedTexture;
         private const float FieldOfView = 50;
 
         // Some space around the object.
@@ -20,6 +21,20 @@ namespace UnityAiBridge.Tools
 
         /// <summary>Renders what the camera sees, without changing the camera.</summary>
         public static byte[] Render(Camera camera, int width, int height)
+        {
+            var picture = Capture(camera, width, height);
+            try
+            {
+                return picture.EncodeToPNG();
+            }
+            finally
+            {
+                Object.DestroyImmediate(picture);
+            }
+        }
+
+        /// <summary>The pixels of what the camera sees, without changing the camera. The caller destroys the texture.</summary>
+        public static Texture2D Capture(Camera camera, int width, int height)
         {
             var texture = RenderTexture.GetTemporary(width, height, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB, Samples);
             var oldTarget = camera.targetTexture;
@@ -31,7 +46,7 @@ namespace UnityAiBridge.Tools
                 Canvas.ForceUpdateCanvases();
                 camera.targetTexture = texture;
                 camera.Render();
-                return Encode(texture);
+                return ReadPixels(texture);
             }
             finally
             {
@@ -135,19 +150,20 @@ namespace UnityAiBridge.Tools
             return all;
         }
 
+        /// <summary>Whether a Game View window is open.</summary>
+        public static bool HasGameView()
+        {
+            return FindGameView(out _, out _, out _) != null;
+        }
+
         /// <summary>
-        /// The picture of the Game View, with the overlay UI. When its tab is behind another one, it is brought to the front:
-        /// Unity draws only visible tabs.
+        /// What the Game View shows now, with the overlay UI: its own render texture, drawn anew. When its tab is behind another
+        /// one, it is brought to the front: Unity draws only visible tabs. Do not keep or change the texture.
         /// </summary>
         /// <returns>Null when there is no Game View or this version of Unity does not give its picture.</returns>
-        public static byte[]? RenderGameView(int maxSize, out Vector2Int size)
+        public static RenderTexture? GameViewTexture()
         {
-            const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-            size = default;
-            var type = typeof(EditorWindow).Assembly.GetType("UnityEditor.GameView");
-            var field = type?.GetField("m_RenderTexture", any);
-            var repaint = typeof(EditorWindow).GetMethod("RepaintImmediately", any, null, Type.EmptyTypes, null);
-            var view = type == null ? null : Resources.FindObjectsOfTypeAll(type).OfType<EditorWindow>().FirstOrDefault();
+            var view = FindGameView(out var field, out var repaint, out _);
             if (view == null || field == null || repaint == null)
             {
                 return null;
@@ -173,20 +189,51 @@ namespace UnityAiBridge.Tools
             }
 
             var source = field.GetValue(view) as RenderTexture;
-            if (source == null || !source.IsCreated())
+            return source == null || !source.IsCreated() ? null : source;
+        }
+
+        /// <summary>
+        /// The picture of the Game View, with the overlay UI.
+        /// </summary>
+        /// <returns>Null when there is no Game View or this version of Unity does not give its picture.</returns>
+        public static byte[]? RenderGameView(int maxSize, out Vector2Int size)
+        {
+            size = default;
+            var source = GameViewTexture();
+            if (source == null)
             {
                 return null;
             }
 
             size = Fit(source.width, source.height, maxSize);
-            var texture = RenderTexture.GetTemporary(size.x, size.y, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            LogTexture(source);
+            var picture = CopyUpright(source, size.x, size.y);
+            try
+            {
+                return picture.EncodeToPNG();
+            }
+            finally
+            {
+                Object.DestroyImmediate(picture);
+            }
+        }
+
+        /// <summary>
+        /// The texture of the Game View as pixels of the given size, the way the player sees them. The caller destroys the result.
+        /// </summary>
+        public static Texture2D CopyUpright(RenderTexture source, int width, int height)
+        {
+            // Both ends of the copy must treat the numbers the same way. A texture that stores what is shown (sRGB)
+            // is copied into one that does, and one that stores plain values into one that does not: the bytes stay as they are.
+            var texture = RenderTexture.GetTemporary(
+                width, height, 0, RenderTextureFormat.ARGB32, source.sRGB ? RenderTextureReadWrite.sRGB : RenderTextureReadWrite.Linear);
             var oldActive = RenderTexture.active;
             try
             {
                 // Unity keeps this texture as the graphics API draws it: with some of them the first row is the top one.
                 var flip = SystemInfo.graphicsUVStartsAtTop;
                 Graphics.Blit(source, texture, new Vector2(1, flip ? -1 : 1), new Vector2(0, flip ? 1 : 0));
-                return Encode(texture);
+                return ReadPixels(texture);
             }
             finally
             {
@@ -194,6 +241,50 @@ namespace UnityAiBridge.Tools
                 RenderTexture.active = oldActive;
                 RenderTexture.ReleaseTemporary(texture);
             }
+        }
+
+        /// <summary>The picture as pixels of another size. The caller destroys the result.</summary>
+        public static Texture2D Resize(Texture2D source, int width, int height)
+        {
+            var texture = RenderTexture.GetTemporary(
+                width, height, 0, RenderTextureFormat.ARGB32, source.isDataSRGB ? RenderTextureReadWrite.sRGB : RenderTextureReadWrite.Linear);
+            var oldActive = RenderTexture.active;
+            try
+            {
+                Graphics.Blit(source, texture);
+                return ReadPixels(texture);
+            }
+            finally
+            {
+                RenderTexture.active = oldActive;
+                RenderTexture.ReleaseTemporary(texture);
+            }
+        }
+
+        /// <summary>Tells the log what the Game View gives, once for every change: the colors depend on it.</summary>
+        public static void LogTexture(RenderTexture texture)
+        {
+            var text = Describe(texture);
+            if (text != _loggedTexture)
+            {
+                _loggedTexture = text;
+                ToolLog.Trace("The texture of the Game window: " + text + ".");
+            }
+        }
+
+        /// <summary>What the render texture of the Game View is, for the log: size, format and the way it stores colors.</summary>
+        public static string Describe(RenderTexture texture)
+        {
+            return $"{texture.width}x{texture.height} {texture.graphicsFormat} sRGB={texture.sRGB}, color space {QualitySettings.activeColorSpace}";
+        }
+
+        private static EditorWindow? FindGameView(out FieldInfo? field, out MethodInfo? repaint, out Type? type)
+        {
+            const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            type = typeof(EditorWindow).Assembly.GetType("UnityEditor.GameView");
+            field = type?.GetField("m_RenderTexture", any);
+            repaint = typeof(EditorWindow).GetMethod("RepaintImmediately", any, null, Type.EmptyTypes, null);
+            return type == null ? null : Resources.FindObjectsOfTypeAll(type).OfType<EditorWindow>().FirstOrDefault();
         }
 
         /// <summary>The size with the same proportions whose longer side is not over the limit.</summary>
@@ -219,7 +310,7 @@ namespace UnityAiBridge.Tools
             return view.rootVisualElement?.panel != null;
         }
 
-        private static byte[] Encode(RenderTexture source)
+        private static Texture2D ReadPixels(RenderTexture source)
         {
             var oldActive = RenderTexture.active;
             // Without alpha: what the cameras leave there would make parts of the picture transparent.
@@ -229,12 +320,16 @@ namespace UnityAiBridge.Tools
                 RenderTexture.active = source;
                 picture.ReadPixels(new Rect(0, 0, source.width, source.height), 0, 0);
                 picture.Apply();
-                return picture.EncodeToPNG();
+                return picture;
+            }
+            catch
+            {
+                Object.DestroyImmediate(picture);
+                throw;
             }
             finally
             {
                 RenderTexture.active = oldActive;
-                Object.DestroyImmediate(picture);
             }
         }
     }

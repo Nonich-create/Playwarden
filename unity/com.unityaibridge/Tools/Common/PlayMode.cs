@@ -27,9 +27,9 @@ namespace UnityAiBridge.Tools
         {
             return "The game is paused: nothing moves in it. "
                    + (isErrorPauseOn
-                       ? "Error Pause is on in the Console window, so the game stops at every error: read the errors with get_console_logs "
-                         + "and fix them, or ask the user to switch Error Pause off."
-                       : "The user or a script has paused it. Ask the user to continue it with the Pause button.");
+                       ? "Error Pause is on in the Console window, so the game stops at every error: read the errors with get_runtime_errors or "
+                         + "get_console_logs and fix them. resume_game continues the game until the next error. Only the user can switch Error Pause off."
+                       : "The user or a script has paused it, and it may be on purpose. resume_game continues it, step_frames moves it frame by frame.");
         }
 
         /// <summary>
@@ -39,6 +39,24 @@ namespace UnityAiBridge.Tools
         public static void RunInBackground()
         {
             SessionState.SetBool(BackgroundKey, true);
+        }
+
+        /// <summary>
+        /// The same for a game that runs already and would stand still without the focus, because the user has started it.
+        /// Unity gives the setting back when the game ends.
+        /// </summary>
+        /// <returns>True when it was off and is on now.</returns>
+        public static bool KeepRunning()
+        {
+            if (!EditorApplication.isPlaying || Application.runInBackground)
+            {
+                return false;
+            }
+
+            RunInBackground();
+            Application.runInBackground = true;
+            ToolLog.Trace("Run In Background was off in the running game and is on until the game ends.");
+            return true;
         }
 
         internal static bool WillRunInBackground => SessionState.GetBool(BackgroundKey, false);

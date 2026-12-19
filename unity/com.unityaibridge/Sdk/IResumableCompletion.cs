@@ -16,7 +16,11 @@ namespace UnityAiBridge.Sdk
         /// <summary>Polled on the main thread. Returns false while the operation is still going on.</summary>
         bool TryComplete(ToolContext ctx, JObject state, out ToolResult? result);
 
-        /// <summary>Called when the agent cancels the operation.</summary>
+        /// <summary>
+        /// Called once when the agent cancels the operation, or when its time limit is over and
+        /// <see cref="TryComplete"/> has just returned false. Stop here what still goes on and free what the operation holds:
+        /// nobody asks the completion again. What was already done is not rolled back.
+        /// </summary>
         void Cancel(JObject state);
     }
 }

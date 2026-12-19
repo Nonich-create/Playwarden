@@ -427,8 +427,50 @@ namespace UnityAiBridge.Editor.Tests
         [Test]
         public void Reason_of_a_pause_is_named()
         {
-            Assert.That(PlayMode.DescribePause(true), Does.Contain("Error Pause").And.Contain("get_console_logs"));
+            Assert.That(PlayMode.DescribePause(true), Does.Contain("Error Pause").And.Contain("get_console_logs").And.Contain("resume_game"));
             Assert.That(PlayMode.DescribePause(false), Does.Not.Contain("Error Pause"));
+            Assert.That(PlayMode.DescribePause(false), Does.Contain("resume_game").And.Contain("step_frames").And.Not.Contain("Ask the user"));
+        }
+
+        [Test]
+        public void End_of_the_frame_is_found_again_after_the_game_has_put_its_own_player_loop()
+        {
+            var loop = UnityEngine.LowLevel.PlayerLoop.GetCurrentPlayerLoop();
+            try
+            {
+                EndOfFrame.Request("test", () => { });
+                Assert.That(EndOfFrame.IsIn(UnityEngine.LowLevel.PlayerLoop.GetCurrentPlayerLoop()), Is.True);
+                UnityEngine.LowLevel.PlayerLoop.SetPlayerLoop(UnityEngine.LowLevel.PlayerLoop.GetDefaultPlayerLoop());
+
+                EndOfFrame.Request("test", () => { });
+
+                Assert.That(EndOfFrame.IsIn(UnityEngine.LowLevel.PlayerLoop.GetCurrentPlayerLoop()), Is.True);
+            }
+            finally
+            {
+                EndOfFrame.Cancel("test");
+                UnityEngine.LowLevel.PlayerLoop.SetPlayerLoop(loop);
+            }
+        }
+
+        // ----- the package -----
+
+        [Test]
+        public void Package_declares_the_modules_of_Unity_that_it_uses()
+        {
+            // A project may have switched a module off, and without it the package does not compile there.
+            var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(PlayMode).Assembly);
+            var used = new[] { typeof(UnityAiBridge.Protocol.ErrorCodes), typeof(ToolContext), typeof(ObjectResolver), typeof(PlayMode) }
+                .SelectMany(t => t.Assembly.GetReferencedAssemblies())
+                .Where(a => a.Name.StartsWith("UnityEngine.") && a.Name.EndsWith("Module"))
+                .Select(a => "com.unity.modules." + a.Name.Substring(12, a.Name.Length - 18).ToLowerInvariant())
+                .Distinct()
+                // The core is in no package.
+                .Where(m => Directory.Exists(Path.Combine(EditorApplication.applicationContentsPath, "Resources/PackageManager/BuiltInPackages", m)))
+                .ToList();
+
+            Assert.That(used, Does.Contain("com.unity.modules.uielements"));
+            Assert.That(used.Except(package.dependencies.Select(d => d.name)), Is.Empty);
         }
 
         // ----- pictures -----

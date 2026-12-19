@@ -2,4 +2,6 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 
 [assembly: AssemblyTitle("UnityAiBridge.Tools")]
+[assembly: InternalsVisibleTo("UnityAiBridge.Tools.InputSystem")]
+[assembly: InternalsVisibleTo("UnityAiBridge.Tools.UGui")]
 [assembly: InternalsVisibleTo("UnityAiBridge.Editor.Tests")]

@@ -1,7 +1,10 @@
 {
   "name": "UnityAiBridge.TestComponents",
   "rootNamespace": "UnityAiBridge.Tests.Components",
-  "references": [],
+  "references": [
+    "Unity.InputSystem",
+    "UnityEngine.UI"
+  ],
   "includePlatforms": [],
   "excludePlatforms": [],
   "allowUnsafeCode": true,

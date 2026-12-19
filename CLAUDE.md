@@ -21,6 +21,8 @@ Unity AI Bridge: MCP-сервер (.NET 10) + пакет Unity + SDK инстр�
 | `Sdk/` | `UnityAiBridge.Sdk` | ничего из пакета (только Newtonsoft и движок); публичный контракт инструментов |
 | `Editor/` | `UnityAiBridge.Editor` | Protocol, Sdk; реестр, соединение, главный поток, журнал |
 | `Tools/` | `UnityAiBridge.Tools` | только Sdk |
+| `Tools.InputSystem/` | `UnityAiBridge.Tools.InputSystem` | Sdk, Tools, Input System; собирается, только если пакет Input System установлен (`UAB_INPUT_SYSTEM`), и сообщает о себе через `InputBackends.Register` |
+| `Tools.UGui/` | `UnityAiBridge.Tools.UGui` | Sdk, Tools, uGUI; собирается, только если установлен `com.unity.ugui` (`UAB_UGUI`), и сообщает о себе через `RuntimeUi.Register`; UI Toolkit проверяет сама `Tools` |
 | `Tests/Editor` | `UnityAiBridge.Editor.Tests` | `defineConstraints: UNITY_INCLUDE_TESTS` |
 | `Tests/Components` | `UnityAiBridge.TestComponents` | тестовые MonoBehaviour: редакторские скрипты Unity не принимает; разрешён `unsafe` |
 
@@ -55,7 +57,7 @@ Unity AI Bridge: MCP-сервер (.NET 10) + пакет Unity + SDK инстр�
 - Объект — параметр `target` через `context.Objects.Resolve<T>`. Изменяющие инструменты сначала вызывают
   `SceneAccess.RequireSceneObject` (ассеты префабов только для чтения). Всё проверять до первого изменения.
 - Долгая операция: `ToolResult.CompleteWhen<T>(state, timeout)`; опрос раз в 100 мс, переживает перезагрузку.
-  Истёк срок — `TOOL_FAILED`. Сделанное до сбоя не откатывается. В полях объекта ничего не хранить: только в `state`.
+  Истёк срок — `Cancel`, затем `TOOL_FAILED`. Сделанное до сбоя не откатывается. В полях объекта ничего не хранить: только в `state`.
 - Не ставить `[BridgeTool]` на тестовые методы.
 - Все тексты, которые читает агент (описания, ошибки), — по-английски и без инструкций от лица проекта: данные из
   проекта (логи, имена) помечены как данные.
@@ -92,6 +94,26 @@ E2E требует закрытого `unity/TestProject`, открывает о
 - `SceneView.camera` и `cameraDistance` обновляются, только когда окно рисуется: для скрытой вкладки брать `pivot`, `rotation`,
   `size` и `orthographic`. Интерфейс перед снимком перестраивать через `Canvas.ForceUpdateCanvases()`.
 - После `SaveScene` поверх чужого файла Unity не возвращает сцене прежний путь.
+- Тест Play Mode: `yield return new EnterPlayMode(false)` принимается, только если он в методе самого теста, не во вложенном
+  `IEnumerator`. Домен при этом не перезагружается (`EditorSettings.enterPlayModeOptions`, возвращается в `[UnityTearDown]`).
+  Кадр в игре считают по `Time.frameCount` в `EditorApplication.update`, а не по опросу раз в 100 мс: `StepDriver`, `FrameWatcher`.
+- Пространство имён сборки ввода — `UnityAiBridge.Tools.InputBackend`: `…InputSystem` закрыло бы класс `InputSystem`.
+- Ввод в игре: между нажатием и отпусканием нужен кадр; следующее событие ставить, когда обработано прежнее (`InputSystem.onEvent`).
+  На паузе Input System событий не берёт, поэтому `VirtualDevices.ReleaseAll` откладывает отпускание до её конца.
+  Из кода редактора `isPressed` читает не игровой буфер: в тестах ввод читает `InputProbe` в `Update`.
+- Текстовые поля uGUI берут символы из событий окна (`EditorGUIUtility.QueueGameViewInputEvent`), не из Input System.
+- В batchmode нет ни одного настоящего устройства ввода. Размер экрана игры в коде редактора — `Handles.GetMainGameViewSize()`.
+- Ошибка в консоли ставит игру на паузу, если в Console включён Error Pause (настройка пользователя): тест не должен от неё зависеть.
+- Клик по интерфейсу (`click_ui`): перекрытие определяют тем же `EventSystem.RaycastAll` и `IPanel.Pick`, что и игрок; вид модуля ввода
+  (`InputSystemUIInputModule`) узнают по имени класса, без ссылки на Input System. Панель UI Toolkit может быть крупнее экрана
+  (`scaledPixelsPerPoint`): `PanelMap` переводит координаты в пиксели экрана. В тесте `Graphic` нельзя добавить второй раз на объект
+  (`DisallowMultipleComponent`), а MonoBehaviour теста должен лежать в файле с тем же именем.
+- На паузе и при `Step()` Input System обрабатывает только события редактора: действия (`InputAction`) остаются нажатыми. Отпускание
+  на паузе — только через `VirtualDevices.ReleaseAll`.
+- Input System передаёт игре только изменения: без `VirtualDevices.ShowMouse` клик в прежнюю точку после движения настоящей мыши уходит под неё.
+- `Screen.height` вне кадра игры — высота рисуемого окна. Размер экрана игры брать из `ScreenPoints.Size`.
+- Клик между uGUI и панелями UI Toolkit делит EventSystem по порядку (`UiPanels`, `UGuiRuntimeInspector`); без него — сами панели.
+- Новый модуль Unity в обязательной сборке пакета — новая зависимость `com.unity.modules.*` в `package.json` (тест в `EditorToolsTests`).
 - Процессы Unity останавливать только те, что запущены этой работой, по их id.
 
 ## Не проверено
@@ -99,3 +121,4 @@ E2E требует закрытого `unity/TestProject`, открывает о
 macOS и Linux; проект с Render Pipeline или UI; перекомпиляция в большом проекте; отмена при нескольких открытых
 сценах; полностью заполненный диск; две настоящие сессии Claude Code с одним редактором; успешная сборка игры;
 перекомпиляция без перезагрузки домена в настоящем редакторе; Group Undo на каждый опрос у пользовательских долгих инструментов.
+`click_ui`: Canvas в режимах Screen Space Camera и World Space; панели UI Toolkit в 3D-мире; настоящий TextMeshPro (в тестах его заменяет `TMP_Text` с тем же именем); игра с одним лишь `InputSystemUIInputModule` и `PlayerInput`, у которого свой `UI Input Module`.

@@ -301,9 +301,39 @@ namespace UnityAiBridge.Editor.Tests.Dispatching
 
             var error = _bridge.Results.Single().Error;
             Assert.That(error.Code, Is.EqualTo(ErrorCodes.ToolFailed));
-            Assert.That(error.Message, Does.Contain("did not finish in 60 s"));
+            Assert.That(error.Message, Does.Contain("did not finish in 60 s").And.Contain("may still be going on"));
             Assert.That(_bridge.Entry("r1").Status, Is.EqualTo(CommandStatus.Failed));
-            Assert.That(GateCompletion.Cancelled, Is.Empty);
+            Assert.That(GateCompletion.Cancelled, Is.EqualTo(new[] { "slow" }), "Nobody else would stop what it has begun.");
+            Assert.That(SessionState.GetString(_bridge.Store.Key, ""), Is.Empty);
+        }
+
+        [Test]
+        public void Cancel_that_fails_after_the_time_limit_does_not_hide_the_limit_and_rolls_back_only_itself()
+        {
+            GateCompletion.OnAttempt = () =>
+            {
+                if (GameObject.Find("made by an attempt") == null)
+                {
+                    Undo.RegisterCreatedObjectUndo(new GameObject("made by an attempt"), "Create");
+                }
+            };
+            GateCompletion.OnCancel = () =>
+            {
+                Undo.RegisterCreatedObjectUndo(new GameObject("made by the cancel"), "Create");
+                throw new InvalidOperationException("stuck");
+            };
+            LogAssert.Expect(LogType.Error, new Regex("Tool 'Begin' failed while it was being stopped after its time limit, request r1"));
+            _bridge.Enqueue("r1", nameof(Methods.Begin), new JObject { ["label"] = "slow", ["seconds"] = 60 });
+            _bridge.Update();
+            _bridge.Store.Now += TimeSpan.FromSeconds(61);
+
+            _bridge.Update();
+
+            var error = _bridge.Results.Single().Error;
+            Assert.That(error.Code, Is.EqualTo(ErrorCodes.ToolFailed));
+            Assert.That(error.Message, Does.Contain("did not finish in 60 s").And.Contain("InvalidOperationException: stuck"));
+            Assert.That(GameObject.Find("made by an attempt"), Is.Not.Null);
+            Assert.That(GameObject.Find("made by the cancel"), Is.Null);
             Assert.That(SessionState.GetString(_bridge.Store.Key, ""), Is.Empty);
         }
 

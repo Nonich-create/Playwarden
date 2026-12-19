@@ -178,11 +178,7 @@ namespace UnityAiBridge.Editor.Journal
                         return false;
                     }
 
-                    error = new ToolException(
-                        ErrorCodes.ToolFailed,
-                        $"Tool '{operation.Tool}' did not finish in {operation.TimeoutMs / 1000} s and is not waited for any more. "
-                        + "The operation itself may still be going on in the editor.",
-                        "Check the state of the editor with get_editor_status before you repeat the command.");
+                    error = GiveUp(operation, completion);
                     return true;
                 }
 
@@ -203,6 +199,32 @@ namespace UnityAiBridge.Editor.Journal
             }
 
             return true;
+        }
+
+        // Nobody asks the completion again, and cancel_operation does not know the operation any more. So it has to stop now
+        // what it has begun: otherwise it would hold its place for ever, and the next call would be refused.
+        private static ToolException GiveUp(PendingOperation operation, IResumableCompletion completion)
+        {
+            var failure = "";
+            // A group of its own: what the attempts have changed stays also when the cancel fails.
+            var scope = operation.UsesUndo ? UndoScope.Open(operation.Tool) : null;
+            try
+            {
+                completion.Cancel(operation.State);
+                scope?.Complete();
+            }
+            catch (Exception e)
+            {
+                scope?.Rollback();
+                BridgeLog.Error($"Tool '{operation.Tool}' failed while it was being stopped after its time limit, request {operation.RequestId}.", e);
+                failure = $" It could not stop its operation: {e.GetType().Name}: {e.Message}";
+            }
+
+            return new ToolException(
+                ErrorCodes.ToolFailed,
+                $"Tool '{operation.Tool}' did not finish in {operation.TimeoutMs / 1000} s, was told to stop and is not waited for any more.{failure} "
+                + "What cannot be stopped, such as a compilation, may still be going on in the editor.",
+                "Check the state of the editor with get_editor_status before you repeat the command.");
         }
 
         private static ToolException Cancel(PendingOperation operation, IResumableCompletion completion, UndoScope? scope)

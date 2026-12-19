@@ -8,7 +8,11 @@
     "UnityAiBridge.Sdk",
     "UnityAiBridge.Editor",
     "UnityAiBridge.Tools",
-    "UnityAiBridge.TestComponents"
+    "UnityAiBridge.Tools.InputSystem",
+    "UnityAiBridge.TestComponents",
+    "UnityEngine.UI",
+    "Unity.TextMeshPro",
+    "Unity.InputSystem"
   ],
   "includePlatforms": [
     "Editor"

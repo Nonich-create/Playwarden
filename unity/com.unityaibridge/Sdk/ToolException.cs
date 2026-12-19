@@ -31,5 +31,7 @@ namespace UnityAiBridge.Sdk
         public const string AccessDenied = "ACCESS_DENIED";
         public const string WrongEditorState = "WRONG_EDITOR_STATE";
         public const string ToolFailed = "TOOL_FAILED";
+        public const string InputBackendUnsupported = "INPUT_BACKEND_UNSUPPORTED";
+        public const string UiBlocked = "UI_BLOCKED";
     }
 }

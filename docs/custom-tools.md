@@ -72,6 +72,7 @@ throw new ToolException(ToolErrorCodes.InvalidArguments, "'radius' must be posit
 | `ReportProgress(float, string)` | прогресс от 0 до 1 |
 | `Objects` (`IObjectResolver`) | `Resolve<T>(reference)` по `id`, пути, пути ассета, GlobalObjectId; `GetId(object)` |
 | `Properties` (`IPropertyAccessor`) | `Read(target, path, depth)`, `Write(target, path, value)` по сериализованным полям |
+| `Members` (`IMemberAccessor`) | `Read(target, path)` и `Write(target, path, value)` по полям и свойствам живого объекта, в том числе закрытым и несериализуемым: `inventory.items[0].count`. Сбой геттера возвращается как значение, запись в ассет отклоняется. Для инструментов Play Mode |
 | `Types` (`ITypeResolver`) | `Resolve(name, baseType)`: тип по короткому или полному имени |
 | `Files` (`IFileJournal`) | `Backup(path)` до изменения или удаления файла, `RegisterCreated(path)` для нового |
 
@@ -105,7 +106,8 @@ public sealed class WaitForFlag : IResumableCompletion
 - После перезагрузки домена мост создаёт объект заново. Ничего не храните в его полях, всё нужное кладите в `state`.
   Изменения `state` внутри `TryComplete` сохраняются.
 - `TryComplete` возвращает окончательный итог: снова вернуть `CompleteWhen` нельзя. `true` с `result = null` — успех без данных.
-- Истёк срок — `TOOL_FAILED`, `Cancel` не вызывается.
+- Истёк срок — мост вызывает `Cancel`, и команда кончается с `TOOL_FAILED`. Прерывайте в `Cancel` то, что начали: иначе оно пойдёт
+  дальше без присмотра и помешает следующему вызову. Исключение из `Cancel` попадает в текст ошибки и не скрывает сам срок.
 - Сбой, срок и отмена не откатывают то, что инструмент сделал раньше. Откатывается только группа Undo последней, упавшей
   попытки `TryComplete`. Если что-то осталось, ошибка говорит об этом и советует `undo_operation`.
 - Не запускайте работу из `EditorApplication.delayCall`: в свёрнутом редакторе он может не сработать. Используйте `EditorApplication.update`.

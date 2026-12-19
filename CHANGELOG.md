@@ -4,6 +4,17 @@
 
 ## [Не выпущено]
 
+### Добавлено
+- Проверка игры в Play Mode (план `docs/plans/20261217-03-playtest.md`, [docs/playtest.md](docs/playtest.md)): время (`pause_game`, `resume_game`,
+  `step_frames`, `set_time_scale`, `wait_game_time`), состояние (`get_runtime_values`, `set_runtime_value`, `wait_until`,
+  `get_runtime_errors`), снимки игры с интерфейсом (`get_game_screenshot`, `capture_sequence`), ввод через виртуальные устройства
+  Input System (`simulate_input`), интерфейс (`list_interactive_ui`, `click_ui`). Ошибки `INPUT_BACKEND_UNSUPPORTED` и `UI_BLOCKED`.
+  Старый `UnityEngine.Input` не поддерживается; проверка на настоящей Match3Game не сделана.
+
+### Изменено
+- Долгая операция, у которой истёк срок, получает `Cancel`: раньше она продолжалась и мешала следующему вызову.
+- `package.json` объявляет модули Unity, которые нужны пакету (`screencapture`, `uielements` и другие).
+
 ### Исправлено
 - `get_scene_screenshot`: вид Scene был пустым, если окно Scene переключили в 2D, а его вкладка скрыта.
 - `get_scene_screenshot`: вид Game показывал старый текст интерфейса сразу после изменения.

@@ -32,13 +32,13 @@
 - Проверено только на Windows и Unity 6000.3.10f1. macOS и Linux не проверялись.
 - Не проверено: проект с Render Pipeline или с UI, перекомпиляция в большом проекте, отмена при нескольких открытых
   сценах, полностью заполненный диск, снимок Game View при холодном кэше шейдеров.
-- Если в консоли Unity включена Error Pause, игра останавливается на первой ошибке. Инструмента, который снимает паузу,
-  нет. Ответ `enter_play_mode` сообщает о паузе, продолжить игру должен человек.
+- Если в консоли Unity включена Error Pause, игра останавливается на первой ошибке. Ответ `enter_play_mode` сообщает о паузе;
+  снимает её `resume_game`, по кадрам ведёт `step_frames`.
 - Редактор без фокуса может не импортировать изменённые файлы сам. Перекомпиляцию запускайте через `recompile`.
   На вызовы он отвечает быстро: в тестах 1–21 мс. Модальное окно останавливает главный поток: `get_editor_status` покажет это.
 - Если при старте Unity есть ошибки компиляции, он входит в Safe Mode и пакет не загружается. Тогда
   `get_editor_status` отдаёт из `Editor.log` только строки `error CS`.
-- Нет инструментов для ассетов, префабов, UI, анимации, ландшафта, сборки и тестов проекта.
+- Нет инструментов для ассетов, префабов, создания UI, анимации, ландшафта, сборки и тестов проекта.
   См. [ROADMAP.md](ROADMAP.md).
 - Опубликованный exe занимает 76 МБ, если собирать командой `--self-contained false` без `-p:`. Причина и способ
   обойти — в разделе «Публикация сервера».
@@ -143,6 +143,17 @@ Claude Code во всех папках. Тогда сессия вне прое�
 
 Редактор: `get_console_logs`, `clear_console`, `get_compilation_status`, `recompile`, `enter_play_mode`,
 `exit_play_mode`, `get_scene_screenshot`, `undo_operation`.
+
+Проверка игры в Play Mode (категория `Play`, только в Play Mode; доступ в скобках; подробности и пример — [docs/playtest.md](docs/playtest.md)):
+
+- время: `pause_game`, `resume_game`, `step_frames`, `set_time_scale` (`SceneWrite`), `wait_game_time` (`ReadOnly`);
+- состояние: `get_runtime_values`, `wait_until`, `get_runtime_errors` (`ReadOnly`), `set_runtime_value` (`SceneWrite`);
+- снимки (`ReadOnly`): `get_game_screenshot`, `capture_sequence`;
+- ввод (`SceneWrite`): `simulate_input`;
+- интерфейс: `list_interactive_ui` (`ReadOnly`), `click_ui` (`SceneWrite`).
+
+Пример: `list_interactive_ui`, затем `click_ui` по кнопке, `wait_until` по полю игры и `get_game_screenshot`.
+Игры только на старом `UnityEngine.Input` не поддерживаются.
 
 `save_scene` требует уровень `AssetWrite`, `recompile` — `ScriptWrite`, оба работают только в Edit Mode. `save_scene` с новым
 `path` работает как «Сохранить как»: прежний файл сцены остаётся, файл по новому пути заменяется.

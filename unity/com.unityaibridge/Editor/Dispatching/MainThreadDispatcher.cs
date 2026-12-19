@@ -44,6 +44,7 @@ namespace UnityAiBridge.Editor.Dispatching
         private readonly IObjectResolver _objects;
         private readonly ITypeResolver _types = new TypeResolver();
         private readonly IPropertyAccessor _properties;
+        private readonly IMemberAccessor _members;
         private readonly int _pollIntervalMs;
         private readonly int _takeOverGraceMs;
         private readonly Timer _pulse;
@@ -85,6 +86,7 @@ namespace UnityAiBridge.Editor.Dispatching
             _files = files;
             _objects = new ObjectResolver(EditorSession.Id);
             _properties = new PropertyAccessor(_objects, _types);
+            _members = new MemberAccessor(_objects);
             _pollIntervalMs = pollIntervalMs;
             _takeOverGraceMs = takeOverGraceMs;
             _pulse = new Timer(_ => _state.Wake(), null, Timeout.Infinite, Timeout.Infinite);
@@ -492,7 +494,7 @@ namespace UnityAiBridge.Editor.Dispatching
             return new ToolContext(
                 command.RequestId, _objects, _properties, _types, _files.For(command.RequestId),
                 (value, text) => ReportProgress(command, value, text),
-                command.Cancellation.Token);
+                command.Cancellation.Token, _members);
         }
 
         // The tool has returned.

@@ -113,6 +113,8 @@
 | `CANCELLED` | команда отменена |
 | `OUTCOME_UNKNOWN` | команда могла выполниться, но итога нет; причины ниже |
 | `TOOL_FAILED` | сбой инструмента или истёк срок долгой операции |
+| `INPUT_BACKEND_UNSUPPORTED` | ввод нельзя имитировать: в проекте нет пакета Input System или включён только старый ввод; в сцене нет `EventSystem` или его модуль не `InputSystemUIInputModule` (для `click_ui`) |
+| `UI_BLOCKED` | игрок не смог бы нажать элемент интерфейса: он неактивен, выключен, вне экрана или перекрыт другим объектом (`click_ui`) |
 | `PROTOCOL_MISMATCH` | не та версия или нарушен порядок рукопожатия |
 
 Исключение — `EDITOR_NOT_CONNECTED` в ответе `get_operation` и `cancel_operation`: редактор не удалось спросить, и судьба
@@ -129,8 +131,8 @@
 Команду не повторяют, а спрашивают `get_operation`. В двух последних случаях он итога не даст: нужно посмотреть, что
 изменилось в проекте.
 
-В инструментах доступны только шесть из них: `ToolErrorCodes` в SDK — `INVALID_ARGUMENTS`, `OBJECT_NOT_FOUND`,
-`AMBIGUOUS_OBJECT`, `ACCESS_DENIED`, `WRONG_EDITOR_STATE`, `TOOL_FAILED`. Остальные ставит сам мост.
+В инструментах доступны только восемь из них: `ToolErrorCodes` в SDK — `INVALID_ARGUMENTS`, `OBJECT_NOT_FOUND`,
+`AMBIGUOUS_OBJECT`, `ACCESS_DENIED`, `WRONG_EDITOR_STATE`, `TOOL_FAILED`, `INPUT_BACKEND_UNSUPPORTED`, `UI_BLOCKED`. Остальные ставит сам мост.
 
 ## Что видит агент
 

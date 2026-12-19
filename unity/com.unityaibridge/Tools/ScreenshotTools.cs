@@ -56,7 +56,7 @@ namespace UnityAiBridge.Tools
         [BridgeTool(
             "get_scene_screenshot",
             "Takes a picture, to check with your own eyes what a change looks like. Views: Scene - from where the user looks in the Scene window; "
-            + "Game - what the player sees, with the UI; Camera - from a camera of the scene; "
+            + "Game - what the player sees, with the UI (in a running game get_game_screenshot does the same and also works as a sequence); Camera - from a camera of the scene; "
             + "Object - an object from the side given by yaw and pitch, with everything before it cut away.",
             Category = "Scene", Access = AccessLevel.ReadOnly)]
         public static ToolResult GetSceneScreenshot(
@@ -70,10 +70,7 @@ namespace UnityAiBridge.Tools
             float pitch = DefaultPitch,
             [ToolParam("The longer side of the picture in pixels, from 64 to 2048.")] int maxSize = DefaultSize)
         {
-            if (maxSize < MinSize || maxSize > MaxSize)
-            {
-                throw new ToolException(ToolErrorCodes.InvalidArguments, $"'maxSize' must be from {MinSize} to {MaxSize}, got {maxSize}.");
-            }
+            CheckSize(maxSize);
 
             // Also refuses NaN.
             if (!(pitch >= -90 && pitch <= 90) || float.IsNaN(yaw) || float.IsInfinity(yaw))
@@ -89,11 +86,7 @@ namespace UnityAiBridge.Tools
                     "Use view Object to see one object, or Camera for one camera.");
             }
 
-            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
-            {
-                throw new ToolException(
-                    ToolErrorCodes.WrongEditorState, "The editor was started without graphics (-nographics) and cannot draw.");
-            }
+            RequireGraphics();
 
             return view switch
             {
@@ -102,6 +95,25 @@ namespace UnityAiBridge.Tools
                 ScreenshotView.Game => OfGame(context, maxSize),
                 _ => OfScene(maxSize)
             };
+        }
+
+        /// <exception cref="ToolException">The size is out of range.</exception>
+        internal static void CheckSize(int maxSize)
+        {
+            if (maxSize < MinSize || maxSize > MaxSize)
+            {
+                throw new ToolException(ToolErrorCodes.InvalidArguments, $"'maxSize' must be from {MinSize} to {MaxSize}, got {maxSize}.");
+            }
+        }
+
+        /// <exception cref="ToolException">The editor cannot draw.</exception>
+        internal static void RequireGraphics()
+        {
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
+            {
+                throw new ToolException(
+                    ToolErrorCodes.WrongEditorState, "The editor was started without graphics (-nographics) and cannot draw.");
+            }
         }
 
         private static ToolResult OfObject(ToolContext context, string? target, float yaw, float pitch, int maxSize)
@@ -188,7 +200,7 @@ namespace UnityAiBridge.Tools
             });
         }
 
-        private static Camera FindCamera(ToolContext context, string? target)
+        internal static Camera FindCamera(ToolContext context, string? target)
         {
             if (target != null)
             {

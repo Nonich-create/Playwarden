@@ -1,0 +1,30 @@
+{
+  "name": "UnityAiBridge.Tools.UGui",
+  "rootNamespace": "UnityAiBridge.Tools.UGui",
+  "references": [
+    "UnityAiBridge.Sdk",
+    "UnityAiBridge.Tools",
+    "UnityEngine.UI"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "Newtonsoft.Json.dll"
+  ],
+  "autoReferenced": false,
+  "defineConstraints": [
+    "UAB_UGUI"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.unity.ugui",
+      "expression": "1.0.0",
+      "define": "UAB_UGUI"
+    }
+  ],
+  "noEngineReferences": false
+}

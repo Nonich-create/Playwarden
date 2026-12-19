@@ -1,0 +1,524 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using Newtonsoft.Json.Linq;
+using UnityAiBridge.Sdk;
+using UnityEditor;
+using UnityEngine;
+
+namespace UnityAiBridge.Tools
+{
+    /// <summary>
+    /// Input that is being played in the game, and what is seen of the game meanwhile: the watched members, pictures and errors.
+    /// The tool is polled only every 100 ms, so the work is done by a check of <see cref="FrameWatcher"/>, once per frame
+    /// of the game. One at a time: there is one set of devices. Main thread only; nothing survives a reload of scripts.
+    /// </summary>
+    internal sealed class InputScenario
+    {
+        private const string Own = "input:";
+        private const int MaxWatches = 10;
+        private const int MaxChanges = 100;
+        private const int MaxErrors = 20;
+
+        // The server cuts an answer after 40000 characters. The watched values get what the rest leaves of these.
+        private const int MaxAnswer = 36000;
+        private const int MaxErrorText = 400;
+        private const int MaxWatchedValue = 1000;
+        private const int MinIntervalMs = 50;
+
+        // The game answers to the last release in the next frame, and draws the answer in the one after.
+        private const int SettleFrames = 2;
+
+        private static InputScenario? _current;
+
+        // Ended, and the tool has not asked for the result yet. The next scenario may begin meanwhile.
+        private static readonly Dictionary<string, InputScenario> Uncollected = new Dictionary<string, InputScenario>();
+
+        private readonly ToolContext _context;
+        private readonly int _stepCount;
+        private readonly List<Watched> _watched;
+        private readonly IInputPlayback _playback;
+        private readonly GameSequence? _shots;
+        private readonly int _intervalMs;
+        private readonly double _startedAt;
+        private readonly long _errorMark;
+        private string? _note;
+        private string? _stopped;
+        private int _lastFrame;
+        private int _framesSkipped;
+        private int _settled = -1;
+        private bool _shotsFailed;
+        private ToolResult? _result;
+        private InputResult? _info;
+        private ToolException? _failure;
+
+        private InputScenario(
+            ToolContext context, int stepCount, int plannedMs, List<Watched> watched, IInputPlayback playback, GameSequence? shots, int intervalMs, string? note)
+        {
+            _context = context;
+            _stepCount = stepCount;
+            PlannedMs = plannedMs;
+            _watched = watched;
+            _playback = playback;
+            _shots = shots;
+            _intervalMs = intervalMs;
+            _note = note;
+            _startedAt = Time.realtimeSinceStartupAsDouble;
+            _errorMark = RuntimeErrors.Mark;
+            _lastFrame = Time.frameCount;
+        }
+
+        /// <summary>The one that is being played.</summary>
+        public static InputScenario? Current => _current;
+
+        public string Id => _context.RequestId;
+
+        /// <summary>What the steps take at 60 frames per second. A slow game takes longer: at most one change goes into a frame.</summary>
+        public int PlannedMs { get; }
+
+        public bool Ended => _result != null || _failure != null;
+
+        public float Progress => Mathf.Clamp01(_playback.Played.Count / (float)(_stepCount + 1));
+
+        /// <summary>Checks everything, takes the input of the game over and starts to play.</summary>
+        /// <exception cref="ToolException">Something is wrong with the arguments, input cannot be played here, or another scenario is played.</exception>
+        public static InputScenario Begin(
+            ToolContext context, IReadOnlyList<InputStep> steps, IReadOnlyList<RuntimeWatch>? watch = null, int screenshotEvery = 0, int maxSize = 1536)
+        {
+            var backend = InputBackends.Require();
+            if (_current != null)
+            {
+                throw new ToolException(
+                    ToolErrorCodes.WrongEditorState,
+                    $"Another input scenario is still being played, request {_current.Id}: {_current.DescribeProgress()}.",
+                    "Wait until it ends, or stop it with cancel_operation.");
+            }
+
+            InputSteps.Check(steps);
+            CheckPoints(context, steps);
+            var watched = Watch(context, watch);
+            var planned = steps.Sum(InputSteps.PlannedMsOf);
+            var interval = screenshotEvery;
+            var shots = screenshotEvery == 0 ? null : Shots(context, planned, maxSize, ref interval);
+            var playback = backend.Prepare(steps, point => ScreenPoints.Locate(context, point), context.RequestId);
+
+            var scenario = new InputScenario(
+                context, steps.Count, planned, watched, playback, shots, interval,
+                shots != null && interval != screenshotEvery
+                    ? $"The pictures are {interval} ms apart and not {screenshotEvery}: the grid has at most {GameSequence.MaxCount}."
+                    : null);
+            _current = scenario;
+            ToolLog.Trace(
+                $"Input scenario of {steps.Count} steps ({string.Join(", ", steps.Take(10).Select(s => s.Kind))}{(steps.Count > 10 ? ", ..." : "")}), "
+                + $"planned {planned} ms, from frame {Time.frameCount}, request {scenario.Id}.");
+            try
+            {
+                playback.Start();
+                foreach (var w in watched)
+                {
+                    w.Read(context);
+                }
+
+                scenario.TakeShot();
+            }
+            catch (Exception e)
+            {
+                scenario.Fail(e as ToolException ?? new ToolException(ToolErrorCodes.ToolFailed, $"The input could not be started: {e.Message}"));
+                Forget(scenario);
+                throw;
+            }
+
+            FrameWatcher.Start(Own + scenario.Id, scenario.Check);
+            return scenario;
+        }
+
+        public static InputScenario? Find(string id)
+        {
+            return _current != null && _current.Id == id ? _current
+                : Uncollected.TryGetValue(id, out var ended) ? ended
+                : null;
+        }
+
+        /// <summary>Forgets a scenario that has ended.</summary>
+        public static void Forget(InputScenario scenario)
+        {
+            Uncollected.Remove(scenario.Id);
+        }
+
+        public string DescribeProgress()
+        {
+            var played = _playback.Played;
+            return played.Count == 0
+                ? $"0 of {_stepCount} steps"
+                : $"{InputSteps.NameOf(played.Count, played[played.Count - 1].Kind)} of {_stepCount}";
+        }
+
+        /// <summary>Stops the scenario, releases everything and keeps the reason for the tool.</summary>
+        public void Fail(ToolException reason)
+        {
+            if (Ended)
+            {
+                return;
+            }
+
+            var errors = RuntimeErrors.Since(_errorMark);
+            _failure = new ToolException(
+                reason.Code,
+                $"{reason.Message} It was at {DescribeProgress()}."
+                + (errors.Count > 0 ? $" The first error of the game meanwhile: {errors[0].Message}" : ""),
+                reason.Hint);
+            Close($"stopped at {DescribeProgress()}: {reason.Message}");
+        }
+
+        /// <summary>Ends the one that is being played, if any, because the game stands still.</summary>
+        public static void FailPaused()
+        {
+            _current?.Fail(new ToolException(
+                ToolErrorCodes.WrongEditorState, "The game was paused while the input was played.", GameState.PauseHint));
+        }
+
+        /// <summary>What was played, once the scenario has ended and was not stopped from outside.</summary>
+        public InputResult? Info => _info;
+
+        /// <exception cref="ToolException">The scenario was stopped from outside.</exception>
+        public ToolResult TakeResult()
+        {
+            return _result ?? throw _failure!;
+        }
+
+        [InitializeOnLoadMethod]
+        private static void Subscribe()
+        {
+            EditorApplication.playModeStateChanged += change =>
+            {
+                // The scenario belongs to one game. With the domain kept, the next game would inherit it.
+                if (change == PlayModeStateChange.ExitingPlayMode)
+                {
+                    _current?.Fail(new ToolException(ToolErrorCodes.WrongEditorState, "The game ended while the input was played."));
+                }
+                else if (change == PlayModeStateChange.ExitingEditMode)
+                {
+                    _current = null;
+                    Uncollected.Clear();
+                }
+            };
+        }
+
+        // The numbers are the agent's mistake and are told before anything moves. An object may still come on the screen
+        // while the steps are played, so only the one of the first step is looked for now.
+        private static void CheckPoints(ToolContext context, IReadOnlyList<InputStep> steps)
+        {
+            for (var i = 0; i < steps.Count; i++)
+            {
+                foreach (var point in new[] { InputSteps.PointOf(steps[i]), steps[i].From, steps[i].To })
+                {
+                    if (point == null || (point.Target != null && i > 0))
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        ScreenPoints.Locate(context, point);
+                    }
+                    catch (ToolException e)
+                    {
+                        throw new ToolException(e.Code, $"{InputSteps.NameOf(i + 1, steps[i].Kind)}: {e.Message}", e.Hint);
+                    }
+                }
+            }
+        }
+
+        private static List<Watched> Watch(ToolContext context, IReadOnlyList<RuntimeWatch>? watch)
+        {
+            if (watch == null)
+            {
+                return new List<Watched>();
+            }
+
+            if (watch.Count > MaxWatches || watch.Any(w => w == null || string.IsNullOrWhiteSpace(w.Target) || string.IsNullOrWhiteSpace(w.Member)))
+            {
+                throw new ToolException(
+                    ToolErrorCodes.InvalidArguments, $"'watch' takes up to {MaxWatches} entries, each with 'target' and 'member'.");
+            }
+
+            var watched = watch.Select(w => new Watched(w)).ToList();
+            foreach (var w in watched)
+            {
+                // A wrong target or member is told at once and not after the scenario.
+                w.Check(context);
+            }
+
+            return watched;
+        }
+
+        private static GameSequence Shots(ToolContext context, int plannedMs, int maxSize, ref int interval)
+        {
+            if (interval < MinIntervalMs)
+            {
+                throw new ToolException(
+                    ToolErrorCodes.InvalidArguments, $"'screenshotEvery' must be 0 or at least {MinIntervalMs}, got {interval}.");
+            }
+
+            ScreenshotTools.CheckSize(maxSize);
+            ScreenshotTools.RequireGraphics();
+            // One picture is for the beginning and one for the end.
+            interval = Math.Max(interval, (int)Math.Ceiling(plannedMs / (double)(GameSequence.MaxCount - 1)));
+            var count = Math.Max(2, (int)Math.Ceiling(plannedMs / (double)interval) + 1);
+            return GameSequence.Detached(context, Math.Min(GameSequence.MaxCount, count), maxSize);
+        }
+
+        // Once per frame of the running game. Must not throw.
+        private WatchOutcome Check()
+        {
+            try
+            {
+                try
+                {
+                    Step();
+                }
+                catch (ToolException e)
+                {
+                    // The agent has to know what was played before, so it is not a failure of the call.
+                    _stopped = $"{DescribeProgress()}: {e.Message}{(e.Hint != null ? " " + e.Hint : "")}";
+                    Finish();
+                }
+            }
+            catch (Exception e)
+            {
+                ToolLog.Trace($"Input scenario failed, request {Id}: {e}");
+                Fail(new ToolException(ToolErrorCodes.ToolFailed, $"The input could not be played: {e.GetType().Name}: {e.Message}."));
+            }
+
+            return new WatchOutcome(Ended, new JValue(_playback.Played.Count), Time.frameCount);
+        }
+
+        private void Step()
+        {
+            var frame = Time.frameCount;
+            _framesSkipped += Math.Max(0, frame - _lastFrame - 1);
+            _lastFrame = frame;
+            foreach (var w in _watched)
+            {
+                w.Read(_context);
+            }
+
+            var elapsedMs = (Time.realtimeSinceStartupAsDouble - _startedAt) * 1000;
+            if (_shots != null && _shots.Tiles.Count < _shots.Count - 1 && elapsedMs >= (double)_shots.Tiles.Count * _intervalMs)
+            {
+                TakeShot();
+            }
+
+            if (_settled >= 0)
+            {
+                if (++_settled >= SettleFrames)
+                {
+                    Finish();
+                }
+            }
+            else if (_playback.Tick())
+            {
+                _settled = 0;
+            }
+            else if (elapsedMs > (PlannedMs * 2.0) + 50000)
+            {
+                // The tool gives up a little later, and then nobody would give the input back.
+                throw new ToolException(ToolErrorCodes.ToolFailed, $"The steps were planned for {PlannedMs} ms and have taken {elapsedMs:F0} ms.");
+            }
+        }
+
+        private void Finish()
+        {
+            if (Ended)
+            {
+                return;
+            }
+
+            if (_shots != null)
+            {
+                TakeShot();
+            }
+
+            var errors = RuntimeErrors.Since(_errorMark);
+            var info = new InputResult
+            {
+                Completed = _stopped == null,
+                Stopped = _stopped,
+                Steps = _playback.Played.ToList(),
+                Errors = errors.Take(MaxErrors).Select(e => new RuntimeError
+                {
+                    Type = e.Type,
+                    // get_runtime_errors has the whole text.
+                    Message = e.Message.Length > MaxErrorText ? e.Message.Substring(0, MaxErrorText) + "..." : e.Message,
+                    Count = e.Count > 1 ? e.Count : (int?)null,
+                    Time = e.Time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
+                }).ToList(),
+                MoreErrors = errors.Count > MaxErrors ? errors.Count - MaxErrors : (int?)null,
+                FramesSkipped = _framesSkipped,
+                Frame = Time.frameCount,
+                Screenshots = _shots != null && _shots.Tiles.Count > 0 ? _shots.Describe() : null,
+                Note = string.Join(" ", new[] { _note, _shots?.Note }.Where(n => !string.IsNullOrEmpty(n))) is { Length: > 0 } note ? note : null
+            };
+            if (_watched.Count > 0)
+            {
+                info.Watch = new List<WatchedMember>();
+                var left = MaxAnswer - JToken.FromObject(info).ToString(Newtonsoft.Json.Formatting.None).Length;
+                for (var i = 0; i < _watched.Count; i++)
+                {
+                    // What one does not need is for those after it.
+                    info.Watch.Add(_watched[i].Describe(left / (_watched.Count - i), out var used));
+                    left -= used;
+                }
+            }
+
+            _info = info;
+            _result = _shots != null && _shots.Tiles.Count > 0
+                ? ToolResult.Image(_shots.Compose(out _), info)
+                : ToolResult.Ok(info);
+            Close(_stopped == null ? "done" : $"stopped: {_stopped}");
+        }
+
+        // A picture that cannot be taken does not stop the input.
+        private void TakeShot()
+        {
+            if (_shots == null || _shotsFailed)
+            {
+                return;
+            }
+
+            try
+            {
+                _shots.Take();
+            }
+            catch (ToolException e)
+            {
+                _shotsFailed = true;
+                _note = $"{_note} Pictures could not be taken: {e.Message}".Trim();
+                ToolLog.Trace($"Pictures of the input scenario stopped, request {Id}: {e.Message}");
+            }
+        }
+
+        private void Close(string how)
+        {
+            _current = null;
+            Uncollected[Id] = this;
+            FrameWatcher.Stop(Own + Id);
+            try
+            {
+                _playback.Stop(how);
+            }
+            finally
+            {
+                ToolLog.Trace(
+                    $"Input scenario ended at frame {Time.frameCount} after {(Time.realtimeSinceStartupAsDouble - _startedAt) * 1000:F0} ms, "
+                    + $"{_framesSkipped} frames skipped, request {Id}: {how}");
+            }
+        }
+
+        /// <summary>A member that is read in every frame.</summary>
+        private sealed class Watched
+        {
+            private readonly RuntimeWatch _watch;
+            private readonly List<WatchedValue> _changes = new List<WatchedValue>();
+            private JToken? _lastRead;
+            private WatchedValue? _last;
+            private int _more;
+            private Component? _component;
+
+            public Watched(RuntimeWatch watch)
+            {
+                _watch = watch;
+            }
+
+            /// <exception cref="ToolException">There is no such component or member.</exception>
+            public void Check(ToolContext context)
+            {
+                _component = ComponentAccess.Find(context, _watch.Target, _watch.Component);
+                context.Members.Read(_component, _watch.Member);
+            }
+
+            public void Read(ToolContext context)
+            {
+                JToken value;
+                try
+                {
+                    // The path is looked up again only when the component is gone: the scene may have been loaded anew.
+                    if (_component == null)
+                    {
+                        _component = ComponentAccess.Find(context, _watch.Target, _watch.Component);
+                    }
+
+                    value = context.Members.Read(_component, _watch.Member).Value;
+                }
+                catch (ToolException e)
+                {
+                    value = new JObject { ["error"] = e.Message };
+                }
+
+                if (_lastRead != null && JToken.DeepEquals(_lastRead, value))
+                {
+                    return;
+                }
+
+                _lastRead = value;
+                _last = new WatchedValue { Frame = Time.frameCount, Value = Shorten(value) };
+                if (_changes.Count < MaxChanges)
+                {
+                    _changes.Add(_last);
+                }
+                else
+                {
+                    _more++;
+                }
+            }
+
+            /// <param name="room">The characters that this member may take in the answer.</param>
+            /// <param name="used">The characters that it takes.</param>
+            public WatchedMember Describe(int room, out int used)
+            {
+                used = _watch.Target.Length + (_watch.Component?.Length ?? 0) + _watch.Member.Length + 100;
+                var last = SizeOf(_last!);
+                var shown = 0;
+                for (; shown < _changes.Count; shown++)
+                {
+                    var size = SizeOf(_changes[shown]);
+                    // There must be room for the last value too when not all changes fit.
+                    if (used + size + (shown < _changes.Count - 1 || _more > 0 ? last : 0) > room)
+                    {
+                        break;
+                    }
+
+                    used += size;
+                }
+
+                var more = _changes.Count - shown + _more;
+                used += more > 0 ? last : 0;
+                return new WatchedMember
+                {
+                    Target = _watch.Target,
+                    Component = _watch.Component,
+                    Member = _watch.Member,
+                    Changes = _changes.Take(shown).ToList(),
+                    MoreChanges = more > 0 ? more : (int?)null,
+                    Last = more > 0 ? _last : null
+                };
+            }
+
+            private static int SizeOf(WatchedValue value)
+            {
+                return (value.Value?.ToString(Newtonsoft.Json.Formatting.None).Length ?? 4) + 30;
+            }
+
+            private static JToken Shorten(JToken value)
+            {
+                var text = value is JValue { Type: not JTokenType.String } ? "" : value.ToString(Newtonsoft.Json.Formatting.None);
+                return text.Length <= MaxWatchedValue
+                    ? value
+                    : new JObject { ["length"] = text.Length, ["beginning"] = text.Substring(0, MaxWatchedValue) };
+            }
+        }
+    }
+}

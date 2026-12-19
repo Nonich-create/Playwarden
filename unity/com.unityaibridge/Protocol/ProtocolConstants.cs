@@ -47,6 +47,8 @@ namespace UnityAiBridge.Protocol
         public const string OutcomeUnknown = "OUTCOME_UNKNOWN";
         public const string ToolFailed = "TOOL_FAILED";
         public const string ProtocolMismatch = "PROTOCOL_MISMATCH";
+        public const string InputBackendUnsupported = "INPUT_BACKEND_UNSUPPORTED";
+        public const string UiBlocked = "UI_BLOCKED";
     }
 
     public enum EditorState

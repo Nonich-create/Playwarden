@@ -116,7 +116,15 @@ namespace UnityAiBridge.Tools
         {
             if (EditorApplication.isPlaying)
             {
-                return ToolResult.Ok(PlayMode.Describe(false));
+                var kept = PlayMode.KeepRunning();
+                var status = PlayMode.Describe(false);
+                if (kept)
+                {
+                    status.Note = "The game was set to stand still without the focus. It now runs in the background until it ends."
+                                  + (status.Note != null ? " " + status.Note : "");
+                }
+
+                return ToolResult.Ok(status);
             }
 
             // Without focus the editor does not notice changed files, and the game would run with the old code.
