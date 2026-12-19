@@ -111,6 +111,7 @@ namespace UnityAiBridge.Editor.Journal
             var newestFirst = Enumerable.Reverse(later).Append(target).ToList();
             DemandAccess(newestFirst);
             RequireNoUnsavedPrefab(newestFirst);
+            OpenUiDocuments.RequireSaved(newestFirst.SelectMany(o => o.Files), "Unity would ask the user which version to keep", "Nothing was undone.");
 
             // Before the first change: a later change of a file is nowhere else.
             var (changedFiles, unrecorded, addedFiles) = _files.FindLaterChanges(newestFirst.Select(o => o.Entry.RequestId));

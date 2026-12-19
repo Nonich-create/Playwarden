@@ -37,5 +37,8 @@ namespace UnityAiBridge.Sdk
         public const string AssetInUse = "ASSET_IN_USE";
         public const string AssetExists = "ASSET_EXISTS";
         public const string PrefabImmutable = "PREFAB_IMMUTABLE";
+
+        public const string TmpResourcesMissing = "TMP_RESOURCES_MISSING";
+        public const string UxmlInvalid = "UXML_INVALID";
     }
 }

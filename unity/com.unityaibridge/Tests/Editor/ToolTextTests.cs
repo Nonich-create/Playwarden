@@ -20,7 +20,7 @@ namespace UnityAiBridge.Editor.Tests
         [Test]
         public void Every_tool_that_a_text_of_the_package_names_exists()
         {
-            var assemblies = new[] { "UnityAiBridge.Tools", "UnityAiBridge.Editor" };
+            var assemblies = new[] { "UnityAiBridge.Tools", "UnityAiBridge.Tools.UGui", "UnityAiBridge.Editor" };
             var known = new HashSet<string>(TypeCache.GetMethodsWithAttribute<BridgeToolAttribute>()
                 .Where(m => assemblies.Contains(m.Module.Assembly.GetName().Name))
                 .Select(m => ((BridgeToolAttribute)Attribute.GetCustomAttribute(m, typeof(BridgeToolAttribute))).Name)
@@ -28,7 +28,7 @@ namespace UnityAiBridge.Editor.Tests
                 .Concat(OtherWords));
             var root = Path.GetFullPath("Packages/com.unityaibridge");
 
-            var unknown = new[] { "Tools", "Editor", "Sdk" }
+            var unknown = new[] { "Tools", "Tools.UGui", "Editor", "Sdk" }
                 .SelectMany(folder => Directory.GetFiles(Path.Combine(root, folder), "*.cs", SearchOption.AllDirectories))
                 .SelectMany(file => Regex.Matches(File.ReadAllText(file), @"\b[a-z]+(_[a-z]+)+\b").Cast<Match>().Select(m => Path.GetFileName(file) + ": " + m.Value))
                 .Where(found => !known.Contains(found.Substring(found.IndexOf(' ') + 1)))

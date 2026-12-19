@@ -310,7 +310,8 @@ namespace UnityAiBridge.Tools
             return view.rootVisualElement?.panel != null;
         }
 
-        private static Texture2D ReadPixels(RenderTexture source)
+        /// <summary>The pixels of a texture that was drawn to, without alpha. The caller destroys the result.</summary>
+        public static Texture2D ReadPixels(RenderTexture source)
         {
             var oldActive = RenderTexture.active;
             // Without alpha: what the cameras leave there would make parts of the picture transparent.

@@ -115,10 +115,12 @@
 | `TOOL_FAILED` | сбой инструмента или истёк срок долгой операции |
 | `INPUT_BACKEND_UNSUPPORTED` | ввод нельзя имитировать: в проекте нет пакета Input System или включён только старый ввод; в сцене нет `EventSystem` или его модуль не `InputSystemUIInputModule` (для `click_ui`) |
 | `UI_BLOCKED` | игрок не смог бы нажать элемент интерфейса: он неактивен, выключен, вне экрана или перекрыт другим объектом (`click_ui`) |
-| `SCENE_DIRTY` | в сцене есть несохранённые изменения, и `unsaved` не разрешает их сохранить или отбросить; сцена без пути при `save`; в Prefab Mode есть несохранённые изменения, а инструмент закрыл бы этот префаб или взял его файл |
-| `ASSET_IN_USE` | на ассет кто-то ссылается; в ответе список мест; `force` снимает отказ |
+| `SCENE_DIRTY` | в сцене есть несохранённые изменения, и `unsaved` не разрешает их сохранить или отбросить; сцена без пути при `save`; в Prefab Mode есть несохранённые изменения, а инструмент закрыл бы этот префаб или взял его файл; UXML, USS или папку с ними открывает UI Builder с несохранёнными изменениями |
+| `ASSET_IN_USE` | на ассет кто-то ссылается; в ответе список мест; `force` снимает отказ. Отказ для UXML, открытого в UI Builder, снимает только закрытый документ |
 | `ASSET_EXISTS` | по целевому пути уже есть ассет |
 | `PREFAB_IMMUTABLE` | префаб нельзя менять: модельный, из пакета только для чтения, или вложенность без `targetAsset` |
+| `TMP_RESOURCES_MISSING` | в проекте нет ресурсов TextMeshPro, без которых текст не виден; их добавляет `import_tmp_resources` |
+| `UXML_INVALID` | Unity не смог разобрать UXML или USS, которые записал `write_ui_document`; в ответе файлы и строки с ошибками, файлы возвращены как были |
 | `PROTOCOL_MISMATCH` | не та версия или нарушен порядок рукопожатия |
 
 Исключение — `EDITOR_NOT_CONNECTED` в ответе `get_operation` и `cancel_operation`: редактор не удалось спросить, и судьба
@@ -137,7 +139,8 @@
 
 В инструментах доступны только двенадцать из них: `ToolErrorCodes` в SDK — `INVALID_ARGUMENTS`, `OBJECT_NOT_FOUND`,
 `AMBIGUOUS_OBJECT`, `ACCESS_DENIED`, `WRONG_EDITOR_STATE`, `TOOL_FAILED`, `SCENE_DIRTY`, `ASSET_IN_USE`, `ASSET_EXISTS`,
-`PREFAB_IMMUTABLE`, `INPUT_BACKEND_UNSUPPORTED`, `UI_BLOCKED`. Остальные ставит сам мост.
+`PREFAB_IMMUTABLE`, `INPUT_BACKEND_UNSUPPORTED`, `UI_BLOCKED`. Инструменты интерфейса добавляют к ним ещё два — `TMP_RESOURCES_MISSING` и `UXML_INVALID`.
+Остальные ставит сам мост.
 
 ## Что видит агент
 

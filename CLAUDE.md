@@ -22,8 +22,9 @@ Unity AI Bridge: MCP-сервер (.NET 10) + пакет Unity + SDK инстр�
 | `Editor/` | `UnityAiBridge.Editor` | Protocol, Sdk; реестр, соединение, главный поток, журнал |
 | `Tools/` | `UnityAiBridge.Tools` | только Sdk |
 | `Tools.InputSystem/` | `UnityAiBridge.Tools.InputSystem` | Sdk, Tools, Input System; собирается, только если пакет Input System установлен (`UAB_INPUT_SYSTEM`), и сообщает о себе через `InputBackends.Register` |
-| `Tools.UGui/` | `UnityAiBridge.Tools.UGui` | Sdk, Tools, uGUI; собирается, только если установлен `com.unity.ugui` (`UAB_UGUI`), и сообщает о себе через `RuntimeUi.Register`; UI Toolkit проверяет сама `Tools` |
+| `Tools.UGui/` | `UnityAiBridge.Tools.UGui` | Sdk, Tools, uGUI, TextMeshPro и Input System, если он установлен (`UAB_INPUT_SYSTEM`); собирается, только если установлен `com.unity.ugui` (`UAB_UGUI`), и сообщает о себе через `RuntimeUi.Register`; UI Toolkit проверяет сама `Tools` |
 | `Tests/Editor` | `UnityAiBridge.Editor.Tests` | `defineConstraints: UNITY_INCLUDE_TESTS` |
+| `Tests/Editor.UGui` | `UnityAiBridge.Tools.UGui.Tests` | тесты `Tools.UGui`; `defineConstraints: UAB_UGUI`; `UiTestBase` и `DispatcherHarness` из `Tests/Editor` |
 | `Tests/Components` | `UnityAiBridge.TestComponents` | тестовые MonoBehaviour: редакторские скрипты Unity не принимает; разрешён `unsafe` |
 
 Правила:
@@ -123,6 +124,26 @@ E2E требует закрытого `unity/TestProject`, открывает о
 - `EditorUtility.CollectDependencies` не возвращает `LightingDataAsset`.
 - `RequestScriptCompilation` прерывает идущую компиляцию; классы остаются старыми до перезагрузки домена.
 - `ScriptAttachTests` без `ScriptCompilationTests` в одном фильтре может сорвать прогон: оставленная компиляция перезагружает домен.
+- `TMP_Settings.instance` без ресурсов TextMeshPro открывает окно импорта, и его спрашивает любой новый текст: сначала `TmpResources.Require()`.
+  Тестам ресурсы даёт `TmpTestResources.Import()` и удаляет после последнего теста: в `Assets/TextMesh Pro` репозитория их быть не должно.
+- Части нового элемента uGUI создавать через `UiControls.NewObject`: `ObjectFactory` и `TMP_DefaultControls` создают их в активной сцене
+  и пишут в Undo, даже когда элемент идёт в префаб.
+- Отложенная перезагрузка скриптов (после тестов, создававших `.cs`) срабатывает при входе в Play Mode и срывает весь прогон. Тест Play Mode, который
+  идёт после `ScriptCompilationTests`, сначала перезагружает домен сам в `[UnitySetUp]`: `UiPlayModeTests`.
+- `PanelSettings` в редакторе сам пишет тему `Assets/UI Toolkit/UnityThemes/UnityDefaultRuntimeTheme.tss`, когда в проекте нет ни одной: файлы, которые
+  инструмент так создаёт, он сообщает журналу заранее (`PanelSettingsFactory`); тесты убирают `Assets/UI Toolkit` до и после себя.
+- Импортёр UXML и USS пишет ошибку в консоль при каждом импорте, а импорт USS заново импортирует UXML, который на него ссылается: ошибок бывает
+  больше одной, поэтому тесты битого документа берут `LogAssert.ignoreFailingMessages`, а не `Expect`. Неизвестный элемент и неизвестный
+  атрибут UXML импорт не замечает (Unity показывает метку «Unknown type» и ругается, когда строит экран): их ищет `UxmlScan`.
+- Снимок и проверка интерфейса работают с копией: `UGuiCopy` собирает холст заново в сцене предпросмотра (клон запустил бы скрипты игры), поэтому
+  новый вид компонента виден в копии, только если он из uGUI или TextMeshPro. Панель UI Toolkit Unity рисует после команды: `UiToolkitShot`
+  ждёт её и удаляет временные объекты при любом исходе, в том числе перед перезагрузкой домена.
+- `PanelSettings.colorClearValue` в линейном цветовом пространстве — линейное значение. Проект тестов работает в Gamma, поэтому цвета снимков
+  проверять и в Linear: временно `m_ActiveColorSpace: 1` в `ProjectSettings.asset`, затем вернуть файл.
+- UI Builder с несохранённым документом при импорте его UXML или USS открывает модальное окно, а при удалении открытого UXML — и без изменений.
+  Инструмент, который пишет, переносит или удаляет такие файлы, сначала вызывает `OpenUiDocuments.RequireSaved` или `RequireClosed`.
+- Для выключенных элементов Unity не считает раскладку: их `RectTransform` под `LayoutGroup` хранит старое место (`outdated` в `get_ui_layout`).
+- `UnityEvent` в автосвойстве не сериализуется: `UnityEventTools` добавит слушатель только в памяти. Проверять по `SerializedObject`.
 - Процессы Unity останавливать только те, что запущены этой работой, по их id.
 
 ## Не проверено
