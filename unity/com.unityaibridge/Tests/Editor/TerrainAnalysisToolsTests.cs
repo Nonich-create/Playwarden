@@ -177,6 +177,25 @@ namespace UnityAiBridge.Editor.Tests
         }
 
         [UnityTest]
+        public IEnumerator A_region_smaller_than_the_cells_of_the_maps_is_measured_without_their_shares()
+        {
+            // A height sample every 3 m, and the centres of the cells of the other maps far from them.
+            yield return Ok("create_terrain", new { path = Island, size = V(96, 100, 96), heightmapResolution = 33, position = V(0, 0, 0) });
+            Load().alphamapResolution = 16;
+            Load().SetDetailResolution(16, 8);
+            yield return SetLayers("Grass");
+            yield return Ok("scatter_details", new { terrain = "/Island", prefabOrTexture = Texture("Weed", Color.green), density = 1 });
+
+            yield return Ok("analyze_terrain", new { terrain = "/Island", region = new { x = 11.5f, z = 11.5f, width = 1, length = 1 } });
+
+            Assert.That((int)Result.Data["samples"], Is.EqualTo(1));
+            Assert.That((float)Result.Data["maxHeight"], Is.EqualTo(25).Within(0.01f));
+            Assert.That(Result.Data["layerShares"][0]["share"], Is.Null);
+            Assert.That((int)Result.Data["vegetation"]["detailPrototypes"][0]["cells"], Is.EqualTo(0));
+            Assert.That(Result.Data["warnings"].Select(w => (string)w), Has.Some.Contains("no cell of the texture map").And.Some.Contains("no cell of the detail map"));
+        }
+
+        [UnityTest]
         public IEnumerator Layer_shares_add_up_and_follow_the_painted_rules()
         {
             yield return Marked();

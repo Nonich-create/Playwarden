@@ -57,14 +57,19 @@ namespace UnityAiBridge.Tools
 
     public sealed class TerrainLayerSpec
     {
-        [JsonRequired]
-        [ToolParam("The texture of the colours: an asset path such as Assets/Textures/Grass.png, or a guid.")]
-        public string Diffuse { get; set; } = "";
+        [ToolParam("A layer that the terrain has now, by its index in get_terrain_info: it stays with its painting and all its settings. With 'diffuse', 'normal' or 'tileSize' only these change.")]
+        public int? Index { get; set; }
 
-        [ToolParam("The normal map of the layer, an asset path or a guid. Default: none.")]
+        [ToolParam("In the place of 'index': a TerrainLayer file that is there, a .terrainlayer path or a guid.")]
+        public string? Asset { get; set; }
+
+        [ToolParam("The texture of the colours: an asset path such as Assets/Textures/Grass.png, or a guid. Needed without 'index' and 'asset'; it then means the layer of the terrain that has this texture, or a new one.")]
+        public string? Diffuse { get; set; }
+
+        [ToolParam("The normal map of the layer, an asset path or a guid; an empty text takes it away. Default: as in the layer that is there, none in a new one.")]
         public string? Normal { get; set; }
 
-        [ToolParam("The size that one copy of the texture covers on the ground, metres, a square. Default: 15.")]
+        [ToolParam("The size that one copy of the texture covers on the ground, metres, a square. Default: as in the layer that is there, 15 in a new one.")]
         public float? TileSize { get; set; }
     }
 
@@ -396,9 +401,40 @@ namespace UnityAiBridge.Tools
             return shares;
         }
 
+        /// <summary>In how many cells each layer shows.</summary>
+        public static int[] CellsOfLayers(float[,,] weights)
+        {
+            // Unity keeps a weight in 8 bits.
+            const float Visible = 1f / 255;
+            var cells = new int[weights.GetLength(2)];
+            for (var row = 0; row < weights.GetLength(0); row++)
+            {
+                for (var column = 0; column < weights.GetLength(1); column++)
+                {
+                    for (var layer = 0; layer < cells.Length; layer++)
+                    {
+                        cells[layer] += weights[row, column, layer] >= Visible ? 1 : 0;
+                    }
+                }
+            }
+
+            return cells;
+        }
+
         /// <summary>The cells of the weight map whose centres lie in a region. Without a region, all of them.</summary>
         /// <exception cref="ToolException">No cell lies in the region.</exception>
         public static SampleRect Cells(TerrainRegion? region, Vector3 position, Vector3 size, int alphaResolution, string map = "texture map")
+        {
+            return FindCells(region, position, size, alphaResolution) ?? throw new ToolException(
+                ToolErrorCodes.InvalidArguments,
+                $"No cell of the {map} of the terrain lies in 'region'. Nothing was changed.",
+                FormattableString.Invariant($"The terrain covers x from {position.x} to {position.x + size.x} and z from {position.z} to {position.z + size.z}, ")
+                + FormattableString.Invariant($"with a cell every {size.x / alphaResolution:0.###} m along x and {size.z / alphaResolution:0.###} m along z."));
+        }
+
+        /// <returns>Null when no cell lies in the region: it is smaller than a cell, or not over the terrain.</returns>
+        /// <exception cref="ToolException">The region is not a rectangle.</exception>
+        public static SampleRect? FindCells(TerrainRegion? region, Vector3 position, Vector3 size, int alphaResolution)
         {
             if (region == null)
             {
@@ -412,16 +448,7 @@ namespace UnityAiBridge.Tools
 
             var (column, columns) = Cover(region.X - (double)position.x, region.Width, size.x, alphaResolution);
             var (row, rows) = Cover(region.Z - (double)position.z, region.Length, size.z, alphaResolution);
-            if (columns <= 0 || rows <= 0)
-            {
-                throw new ToolException(
-                    ToolErrorCodes.InvalidArguments,
-                    $"No cell of the {map} of the terrain lies in 'region'. Nothing was changed.",
-                    FormattableString.Invariant($"The terrain covers x from {position.x} to {position.x + size.x} and z from {position.z} to {position.z + size.z}, ")
-                    + FormattableString.Invariant($"with a cell every {size.x / alphaResolution:0.###} m along x and {size.z / alphaResolution:0.###} m along z."));
-            }
-
-            return new SampleRect(column, row, columns, rows);
+            return columns <= 0 || rows <= 0 ? (SampleRect?)null : new SampleRect(column, row, columns, rows);
         }
 
         /// <summary>The place that the cells take, for the answer.</summary>
@@ -445,7 +472,9 @@ namespace UnityAiBridge.Tools
                 var layer = layers[i];
                 var name = "Layer " + i;
                 var problem = layer == null ? name + " is empty."
-                    : string.IsNullOrWhiteSpace(layer.Diffuse) ? name + ": 'diffuse' is empty."
+                    : layer.Index != null && layer.Asset != null ? name + ": give 'index' or 'asset', not both."
+                    : layer.Diffuse == null && layer.Index == null && layer.Asset == null ? name + " needs 'diffuse', 'index' or 'asset'."
+                    : layer.Diffuse != null && string.IsNullOrWhiteSpace(layer.Diffuse) ? name + ": 'diffuse' is empty."
                     : layer.TileSize != null && !(layer.TileSize > 0 && layer.TileSize <= TerrainOperations.MaxLength)
                         ? FormattableString.Invariant($"{name}: 'tileSize' must be above 0 and at most {TerrainOperations.MaxLength}, got {layer.TileSize}.")
                         : null;

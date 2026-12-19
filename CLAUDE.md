@@ -75,7 +75,7 @@ dotnet test tests/UnityAiBridge.E2E
 
 `test-unity.ps1`: 0 — прошло, 1 — есть упавшие или без результата (inconclusive), 2 — не запустилось (ноль тестов тоже 2).
 Пропущенные код не меняют, скрипт выводит их с причинами. Логи и XML — в `artifacts/`.
-E2E требует закрытого `unity/TestProject`, открывает окно Unity, в нём 33 теста, идёт около 5 мин. Прогон падает и тогда,
+E2E требует закрытого `unity/TestProject`, открывает окно Unity, в нём 48 тестов, идёт около 6 мин. Прогон падает и тогда,
 когда Unity не закрылась сама. По окну Unity в это время не щёлкать. После убитого процесса Unity удалить `unity/TestProject/Temp`, иначе следующий запуск зависнет на окне восстановления.
 Открывать можно только `unity/TestProject`. Файлы `*.meta` хранить; удаляя файл, удалять и его `.meta`.
 Скрипты `*.ps1` — только ASCII.
@@ -155,6 +155,11 @@ E2E требует закрытого `unity/TestProject`, открывает о
 - Для выключенных элементов Unity не считает раскладку: их `RectTransform` под `LayoutGroup` хранит старое место (`outdated` в `get_ui_layout`).
 - `UnityEvent` в автосвойстве не сериализуется: `UnityEventTools` добавит слушатель только в памяти. Проверять по `SerializedObject`.
 - Процессы Unity останавливать только те, что запущены этой работой, по их id.
+- Ландшафт: мазок кисти до отпускания кнопки живёт на видеокарте, и `GetHeights` / `GetAlphamaps` его не видят, а `SetAlphamaps` поверх теряет. Перед снимком и сверкой —
+  `TerrainTarget.Sync` (её вызывают `TerrainAccess.Find` и `RequireSame`). Тест с мазком заканчивать `PaintContext.ApplyDelayedActions()`, иначе следующее сохранение ищет удалённый `Terrain`.
+- Ландшафт: наибольшая густота травы в клетке — `maxDetailScatterPerRes` (255 или 16, по `detailScatterMode`), не константа: с 16 в режиме Coverage Unity не рисует ни травинки.
+- Ландшафт: `TerrainData` и `.terrainlayer` бывают общими у нескольких ландшафтов. Файл слоя не менять, а создавать новый (`TerrainLayerPlans`); меняя данные, вызывать
+  `TerrainTarget.WarnOfOthers`. Деревья и траву `SyncHeightmap` сам ставит на новую землю. Пример в `docs/terrain.md` выполняет `TerrainExampleTests`.
 - Тестовый раннер (`Tools.TestRunner`): на отмену и на обрыв он не отвечает, после перезагрузки домена забывает слушателей. Конец прогона узнают по
   внутреннему `TestRunnerApi.IsRunActive`, а не по `RunFinished`: сцены возвращаются позже. Если домен перезагрузился посреди теста в игре, раннер бросает свою сцену
   `Assets/InitTestScene*` и `runInBackground`: их возвращает `TestRunTracker`. Прогон откатывает всё с текущей группы Undo, поэтому `Start` открывает новую.

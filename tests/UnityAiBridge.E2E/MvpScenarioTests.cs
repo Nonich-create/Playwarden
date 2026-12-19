@@ -937,6 +937,39 @@ public sealed class MvpScenarioTests(EditorFixture editor, ITestOutputHelper out
         }
     }
 
+    [Fact]
+    public async Task Terrain_is_made_and_shaped_and_an_undo_brings_the_flat_ground_back()
+    {
+        var path = EditorFixture.AssetPath("Island.asset");
+        await Agent.DoAsync("e2e_new_scene");
+        var created = await Agent.DoAsync("create_terrain", new { path, size = new { x = 200, y = 100, z = 200 }, heightmapResolution = 129 });
+        var terrain = (string)created.Data["path"]!;
+        var flat = await File.ReadAllBytesAsync(EditorFixture.FullPath(path));
+
+        var sculpted = await Agent.DoAsync("sculpt_terrain", new
+        {
+            terrain,
+            seed = 1,
+            operations = new[] { new { kind = "Mountain", center = new { x = 100, z = 100 }, radius = 60, height = 40 } }
+        });
+
+        Assert.InRange(await TopAsync(), 30, 50);
+        Assert.NotEqual(flat, await File.ReadAllBytesAsync(EditorFixture.FullPath(path)));
+
+        var undone = (await Agent.DoAsync("undo_operation", new { requestId = sculpted.RequestId })).Data;
+
+        Assert.Equal([path], undone["restoredFiles"]!.Select(f => (string)f!));
+        Assert.Equal(0, await TopAsync(), 0.1);
+        Assert.Equal(flat, await File.ReadAllBytesAsync(EditorFixture.FullPath(path)));
+        await Agent.DoAsync("undo_operation", new { requestId = created.RequestId });
+        Assert.False(File.Exists(EditorFixture.FullPath(path)));
+
+        async Task<double> TopAsync()
+        {
+            return (double)(await Agent.DoAsync("analyze_terrain", new { terrain })).Data["maxHeight"]!;
+        }
+    }
+
     private static double DistanceTo(JToken tree, double x, double z)
     {
         return Math.Sqrt(Math.Pow((double)tree["x"]! - x, 2) + Math.Pow((double)tree["z"]! - z, 2));

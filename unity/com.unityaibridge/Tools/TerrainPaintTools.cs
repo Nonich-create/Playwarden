@@ -10,7 +10,6 @@ using System.Threading.Tasks;
 using UnityAiBridge.Sdk;
 using UnityEditor;
 using UnityEngine;
-using Object = UnityEngine.Object;
 
 namespace UnityAiBridge.Tools
 {
@@ -22,13 +21,21 @@ namespace UnityAiBridge.Tools
         /// <summary>The TerrainLayer file.</summary>
         public string Asset { get; set; } = "";
 
-        public string Diffuse { get; set; } = "";
+        /// <summary>Null when the layer has no texture.</summary>
+        public string? Diffuse { get; set; }
 
         public string? Normal { get; set; }
 
+        /// <summary>Metres that one copy of the texture covers along x.</summary>
         public float TileSize { get; set; }
 
-        /// <summary>True when a layer that was there already is used again, false when its file is new.</summary>
+        /// <summary>The same along z.</summary>
+        public float TileSizeZ { get; set; }
+
+        /// <summary>The index that the layer had before: its painting came along. Null for a layer that is new to the terrain.</summary>
+        public int? PreviousIndex { get; set; }
+
+        /// <summary>True when the file was there already and is used as it is, false when it is new.</summary>
         public bool Reused { get; set; }
 
         /// <summary>The share of the ground that the layer takes now, from 0 to 1.</summary>
@@ -86,22 +93,25 @@ namespace UnityAiBridge.Tools
     public static class TerrainPaintTools
     {
         private const string Category = "Terrain";
-        private const string LayerExtension = ".terrainlayer";
 
-        // A float is 4 bytes; so many weights take 256 MB, and the copies for the comparison and for taking back come on top.
+        // A float is 4 bytes: so many weights take 128 MB, and painting holds them twice, as they were and as they will be.
+        private const long MaxPainted = 32_000_000;
         private const long MaxWeights = 64_000_000;
+        private const int StripRows = 128;
 
         [BridgeTool(
             "set_terrain_layers",
-            "Sets the texture layers of a terrain, in order. Layer 0 is the one that paint_terrain starts with. Each layer is a TerrainLayer file in the folder of the terrain data, made from the textures; "
-            + "a layer that has the same textures and the same tile size as one that is there is used again, not copied. The layers that stay keep their place on the ground. "
-            + "What a removed layer had goes to the others, and a new layer has none until paint_terrain puts it on. A terrain without layers gets layer 0 everywhere. "
-            + "The answer has the share of the ground of each layer.",
+            "Sets the texture layers of a terrain, in order; the list replaces the present one. Layer 0 is the one that paint_terrain starts with. "
+            + "Name a layer that is there by 'index' (get_terrain_info shows them) or by its texture: it keeps its place on the ground and all its settings, also when its texture, normal map or tile size changes. "
+            + "A changed or new layer gets a TerrainLayer file of its own in the folder of the terrain data; a file that is there is never changed. "
+            + "A layer that is left out goes. When it holds ground, the call is refused unless 'removePainted' is true; its ground then goes to the other layers. "
+            + "A new layer has no ground until paint_terrain puts it on. A terrain without layers gets layer 0 everywhere. The answer has the share of the ground of each layer.",
             Category = Category, Access = AccessLevel.AssetWrite, Modes = ToolModes.Edit, UsesUndo = false)]
         public static TerrainLayersSet SetTerrainLayers(
             ToolContext context,
             [ToolParam(TerrainTools.TerrainText)] string terrain,
-            [ToolParam("The layers in their order, 1 to 16. Two layers with the same textures and tile size are refused.")] List<TerrainLayerSpec> layers)
+            [ToolParam("All layers in their new order, 1 to 16, those that stay too. Two layers with the same textures and tile size are refused.")] List<TerrainLayerSpec> layers,
+            [ToolParam("True: layers that are left out lose the ground that they hold. Default: false, the call is refused then.")] bool removePainted = false)
         {
             var target = TerrainAccess.FindEditable(context, terrain);
             if (SplatRules.LayersProblem(layers) is { } problem)
@@ -112,34 +122,44 @@ namespace UnityAiBridge.Tools
             var data = target.Data;
             var present = data.terrainLayers;
             var warnings = new List<string>();
-            var plans = layers.Select((spec, index) => Plan(context, target, present, spec, index, warnings)).ToList();
-            for (var i = 0; i < plans.Count; i++)
+            var plans = TerrainLayerPlans.Make(context, target, present, layers, warnings);
+            try
             {
-                for (var j = 0; j < i; j++)
-                {
-                    if (plans[i].SameAs(plans[j]))
-                    {
-                        throw Invalid($"Layers {j} and {i} have the same textures and tile size.");
-                    }
-                }
+                return SetLayers(context, target, present, plans, warnings, removePainted);
             }
+            finally
+            {
+                TerrainLayerPlans.Discard(plans);
+            }
+        }
 
+        private static TerrainLayersSet SetLayers(ToolContext context, TerrainTarget target, TerrainLayer[] present, List<TerrainLayerPlan> plans, List<string> warnings, bool removePainted)
+        {
+            var data = target.Data;
             var resolution = data.alphamapResolution;
             if ((long)resolution * resolution * (Math.Max(present.Length, plans.Count) + plans.Count) > MaxWeights)
             {
                 throw Invalid($"The texture map of the terrain, {resolution} x {resolution} cells, is too big to change its layers in one call.");
             }
 
-            AssetEditTools.SavePending(target.Path);
-            context.Files.Backup(target.Path);
             var watch = Stopwatch.StartNew();
             var existing = present.Length > 0 && data.alphamapLayers > 0 ? data.GetAlphamaps(0, 0, resolution, resolution) : null;
+            var removed = existing == null ? new List<(string Name, string Share)>() : RemovedOf(existing, present, plans);
+            if (removed.Count > 0 && !removePainted)
+            {
+                throw new ToolException(
+                    ToolErrorCodes.InvalidArguments,
+                    $"'layers' leaves out {string.Join(" and ", removed.Select(r => $"{r.Name} with {r.Share} of the ground"))}. Nothing was changed.",
+                    "To keep a layer with its painting, name it too, such as {\"index\": 1}. With removePainted true the ground goes to the other layers.");
+            }
+
+            AssetEditTools.SavePending(target.Path);
+            context.Files.Backup(target.Path);
             var created = new List<string>();
             try
             {
-                var folder = Path.GetDirectoryName(target.Path)!.Replace('\\', '/');
-                var chosen = plans.Select(p => p.Layer ?? Create(context, folder, Path.GetFileNameWithoutExtension(target.Path), p, created)).ToArray();
-                var map = chosen.Select(layer => Array.IndexOf(present, layer)).Select(i => existing != null && i < existing.GetLength(2) ? i : -1).ToList();
+                var chosen = plans.Select(p => p.Layer != null ? p.Layer : Create(context, target.Path, p.Draft!, created)).ToArray();
+                var map = plans.Select(p => existing != null && p.Source < existing.GetLength(2) ? p.Source : -1).ToList();
                 var isSame = existing != null && existing.GetLength(2) == chosen.Length && map.SequenceEqual(Enumerable.Range(0, chosen.Length));
                 var weights = existing == null ? OnFirstLayer(resolution, chosen.Length) : isSame ? existing : SplatRules.Remap(existing, map);
                 context.ReportChange(ScenePaths.Of(target.Terrain.transform) ?? target.Path, LayersText(present), LayersText(chosen));
@@ -151,17 +171,8 @@ namespace UnityAiBridge.Tools
 
                 AssetEditTools.Save(data, target.Path);
                 var shares = SplatRules.Shares(weights);
-                if (existing != null)
-                {
-                    var before = SplatRules.Shares(existing);
-                    for (var i = 0; i < before.Length; i++)
-                    {
-                        if (before[i] >= 0.005 && !map.Contains(i))
-                        {
-                            warnings.Add($"The old layer {i} ({(i < present.Length && present[i] != null ? present[i].name : "no file")}) had {Percent(before[i])} of the ground. That went to the other layers.");
-                        }
-                    }
-                }
+                warnings.AddRange(removed.Select(r => $"The old {r.Name} had {r.Share} of the ground. That went to the other layers."));
+                target.WarnOfOthers(warnings);
 
                 ToolLog.Trace(
                     $"Terrain {target.Path} got {chosen.Length} layers, request {context.RequestId}: {created.Count} new files, {chosen.Length - created.Count} used again, "
@@ -170,7 +181,7 @@ namespace UnityAiBridge.Tools
                 {
                     Terrain = ComponentTools.RefOf(context, target.Terrain.gameObject),
                     Asset = target.Path,
-                    Layers = chosen.Select((layer, i) => Describe(layer, i, !created.Contains(AssetDatabase.GetAssetPath(layer)), shares[i])).ToList(),
+                    Layers = chosen.Select((layer, i) => Describe(layer, i, plans[i].Source, !created.Contains(AssetDatabase.GetAssetPath(layer)), shares[i])).ToList(),
                     Warnings = warnings.Count > 0 ? warnings : null
                 };
             }
@@ -219,7 +230,7 @@ namespace UnityAiBridge.Tools
             SplatRules.Check(rules, layers.Length);
             var resolution = data.alphamapResolution;
             var cells = SplatRules.Cells(region, target.Position, target.Size, resolution);
-            if ((long)cells.Columns * cells.Rows * layers.Length > MaxWeights)
+            if ((long)cells.Columns * cells.Rows * layers.Length > MaxPainted)
             {
                 throw Invalid($"{cells.Columns} x {cells.Rows} cells with {layers.Length} layers are too many for one call. Paint the terrain in parts, with 'region'.");
             }
@@ -240,14 +251,19 @@ namespace UnityAiBridge.Tools
             var token = context.CancellationToken;
             context.ReportProgress(0.05f, "Calculating the painting");
             var watch = Stopwatch.StartNew();
-            var result = await Task.Run(
-                () => SplatRules.Calculate(surface, cells, resolution, position, size, rules, layers.Length, chosenSeed, keepExisting ? snapshot.Alphamaps : null, token), token);
+            var (result, shares, changed) = await Task.Run(
+                () =>
+                {
+                    var painted = SplatRules.Calculate(surface, cells, resolution, position, size, rules, layers.Length, chosenSeed, keepExisting ? snapshot.Alphamaps : null, token);
+                    return (painted, SplatRules.Shares(painted.Weights), ChangedCells(snapshot.Alphamaps, painted.Weights));
+                },
+                token);
             var calculationMs = watch.ElapsedMilliseconds;
 
             watch.Restart();
             token.ThrowIfCancellationRequested();
             target.RequireSame();
-            if (!snapshot.Equals(Snapshot.Of(data, window, cells, data.terrainLayers)))
+            if (!snapshot.IsStillIn(data, window, cells))
             {
                 throw new ToolException(
                     ToolErrorCodes.WrongEditorState,
@@ -255,8 +271,6 @@ namespace UnityAiBridge.Tools
                     "Look at the terrain again, then repeat the command when nobody works on it.");
             }
 
-            var shares = SplatRules.Shares(result.Weights);
-            var changed = ChangedCells(snapshot.Alphamaps, result.Weights);
             context.ReportChange(
                 ScenePaths.Of(target.Terrain.transform) ?? target.Path, "textures of " + cells.Columns + " x " + cells.Rows + " cells", $"painted by {rules.Count} rules, {changed} cells changed");
             AssetEditTools.SavePending(target.Path);
@@ -274,6 +288,7 @@ namespace UnityAiBridge.Tools
                 throw;
             }
 
+            var writeMs = watch.ElapsedMilliseconds;
             var warnings = new List<string>();
             for (var i = 0; i < rules.Count; i++)
             {
@@ -283,10 +298,11 @@ namespace UnityAiBridge.Tools
                 }
             }
 
+            target.WarnOfOthers(warnings);
             ToolLog.Trace(
                 $"Terrain {target.Path} painted, request {context.RequestId}: seed {chosenSeed}, {rules.Count} rules, keepExisting {keepExisting}, {cells.Columns}x{cells.Rows} cells from {cells.Column},{cells.Row}, "
-                + $"{changed} changed, shares {string.Join(" ", shares.Select(s => Percent(s)))}, calculated in {calculationMs} ms, written in {watch.ElapsedMilliseconds} ms.");
-            return new PaintedTerrain
+                + $"{changed} changed, shares {string.Join(" ", shares.Select(s => Percent(s)))}, calculated in {calculationMs} ms, written in {writeMs} ms.");
+            var answer = new PaintedTerrain
             {
                 Terrain = ComponentTools.RefOf(context, target.Terrain.gameObject),
                 Asset = target.Path,
@@ -296,53 +312,34 @@ namespace UnityAiBridge.Tools
                 ChangedCells = changed,
                 Layers = layers.Select((layer, i) => new LayerShare { Index = i, Name = layer.name, Share = Math.Round(shares[i], 4) }).ToList(),
                 CalculationMs = calculationMs,
-                WriteMs = watch.ElapsedMilliseconds,
+                WriteMs = writeMs,
                 Warnings = warnings.Count > 0 ? warnings : null
             };
+            // The dispatcher reads the file now, which takes its time too. The terrain may be gone after this; the painting is saved.
+            await TerrainWriter.NextUpdate();
+            return answer;
         }
 
         // ----- layers -----
 
-        private static LayerPlan Plan(ToolContext context, TerrainTarget target, TerrainLayer[] present, TerrainLayerSpec spec, int index, List<string> warnings)
+        // The layers that hold ground and are not in the plans, each with its share.
+        private static List<(string Name, string Share)> RemovedOf(float[,,] weights, TerrainLayer[] present, List<TerrainLayerPlan> plans)
         {
-            var diffuse = LoadTexture(context, spec.Diffuse, $"Layer {index}: 'diffuse'");
-            var normal = string.IsNullOrWhiteSpace(spec.Normal) ? null : LoadTexture(context, spec.Normal!, $"Layer {index}: 'normal'");
-            if (normal != null && AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(normal)) is TextureImporter importer && importer.textureType != TextureImporterType.NormalMap)
-            {
-                warnings.Add($"Layer {index}: the texture '{AssetDatabase.GetAssetPath(normal)}' is not imported as a normal map, so the layer will look wrong. Change it with set_import_settings.");
-            }
-
-            var plan = new LayerPlan(diffuse, normal, spec.TileSize ?? SplatRules.DefaultTileSize);
-            var folder = Path.GetDirectoryName(target.Path)!.Replace('\\', '/');
-            var beside = AssetDatabase.FindAssets("t:TerrainLayer", new[] { folder }).Select(AssetDatabase.GUIDToAssetPath)
-                .Where(p => p.EndsWith(LayerExtension, StringComparison.OrdinalIgnoreCase) && Path.GetDirectoryName(p)!.Replace('\\', '/') == folder)
-                .Select(AssetDatabase.LoadAssetAtPath<TerrainLayer>);
-            plan.Layer = present.Concat(beside).FirstOrDefault(plan.Fits);
-            return plan;
+            var cells = SplatRules.CellsOfLayers(weights);
+            var shares = SplatRules.Shares(weights);
+            return Enumerable.Range(0, cells.Length).Where(i => cells[i] > 0 && plans.All(plan => plan.Source != i))
+                .Select(i => ($"layer {i} ({(i < present.Length && present[i] != null ? present[i].name : "no file")})", shares[i] < 0.001 ? "less than 0.1%" : Percent(shares[i]))).ToList();
         }
 
-        private static Texture2D LoadTexture(ToolContext context, string reference, string what)
+        private static TerrainLayer Create(ToolContext context, string terrainPath, TerrainLayer layer, List<string> created)
         {
-            var path = AssetQueryTools.ResolvePath(context, reference);
-            // Not LoadAssetAtPath: a terrain has textures inside of its file.
-            var texture = AssetDatabase.LoadMainAssetAtPath(path) as Texture2D;
-            if (texture == null)
-            {
-                throw Invalid($"{what} is '{path}', which is not a texture.");
-            }
-
-            return texture;
-        }
-
-        private static TerrainLayer Create(ToolContext context, string folder, string terrainName, LayerPlan plan, List<string> created)
-        {
-            var layer = new TerrainLayer { diffuseTexture = plan.Diffuse, normalMapTexture = plan.Normal, tileSize = new Vector2(plan.TileSize, plan.TileSize) };
-            var path = AssetDatabase.GenerateUniqueAssetPath($"{folder}/{terrainName}_{plan.Diffuse.name}{LayerExtension}");
+            var folder = Path.GetDirectoryName(terrainPath)!.Replace('\\', '/');
+            var name = layer.diffuseTexture != null ? layer.diffuseTexture.name : "Layer";
+            var path = AssetDatabase.GenerateUniqueAssetPath($"{folder}/{Path.GetFileNameWithoutExtension(terrainPath)}_{name}{TerrainLayerPlans.Extension}");
             context.Files.RegisterCreated(path);
             AssetDatabase.CreateAsset(layer, path);
             if (!AssetDatabase.Contains(layer))
             {
-                Object.DestroyImmediate(layer);
                 throw new ToolException(ToolErrorCodes.ToolFailed, $"Unity could not create '{path}'.", "The reason is in the Unity console.");
             }
 
@@ -350,15 +347,17 @@ namespace UnityAiBridge.Tools
             return layer;
         }
 
-        private static TerrainLayerInfo Describe(TerrainLayer layer, int index, bool reused, double share)
+        private static TerrainLayerInfo Describe(TerrainLayer layer, int index, int source, bool reused, double share)
         {
             return new TerrainLayerInfo
             {
                 Index = index,
                 Asset = AssetDatabase.GetAssetPath(layer),
-                Diffuse = AssetDatabase.GetAssetPath(layer.diffuseTexture),
+                Diffuse = layer.diffuseTexture == null ? null : AssetDatabase.GetAssetPath(layer.diffuseTexture),
                 Normal = layer.normalMapTexture == null ? null : AssetDatabase.GetAssetPath(layer.normalMapTexture),
                 TileSize = layer.tileSize.x,
+                TileSizeZ = layer.tileSize.y,
+                PreviousIndex = source < 0 ? (int?)null : source,
                 Reused = reused,
                 Share = Math.Round(share, 4)
             };
@@ -419,36 +418,6 @@ namespace UnityAiBridge.Tools
             return new ToolException(ToolErrorCodes.InvalidArguments, message + " Nothing was changed.");
         }
 
-        private sealed class LayerPlan
-        {
-            public LayerPlan(Texture2D diffuse, Texture2D? normal, float tileSize)
-            {
-                Diffuse = diffuse;
-                Normal = normal;
-                TileSize = tileSize;
-            }
-
-            public Texture2D Diffuse { get; }
-
-            public Texture2D? Normal { get; }
-
-            public float TileSize { get; }
-
-            /// <summary>A layer that is there already and has these textures and this tile size; null when a file is to be made.</summary>
-            public TerrainLayer? Layer { get; set; }
-
-            public bool Fits(TerrainLayer? layer)
-            {
-                return layer != null && layer.diffuseTexture == Diffuse && layer.normalMapTexture == Normal && Mathf.Approximately(layer.tileSize.x, TileSize)
-                       && Mathf.Approximately(layer.tileSize.y, TileSize);
-            }
-
-            public bool SameAs(LayerPlan other)
-            {
-                return Diffuse == other.Diffuse && Normal == other.Normal && Mathf.Approximately(TileSize, other.TileSize);
-            }
-        }
-
         /// <summary>What the calculation relies on, as it was when it began, to see whether someone has changed it since.</summary>
         private sealed class Snapshot
         {
@@ -468,9 +437,25 @@ namespace UnityAiBridge.Tools
                 };
             }
 
-            public bool Equals(Snapshot other)
+            // The texture map in strips: a second copy of the whole could take 128 MB.
+            public bool IsStillIn(TerrainData data, SampleRect window, SampleRect cells)
             {
-                return Layers.SequenceEqual(other.Layers) && FloatArrays.Same(Heights, other.Heights) && FloatArrays.Same(Alphamaps, other.Alphamaps);
+                if (!Layers.SequenceEqual(data.terrainLayers) || data.alphamapLayers != Alphamaps.GetLength(2)
+                    || !FloatArrays.Same(Heights, data.GetHeights(window.Column, window.Row, window.Columns, window.Rows)))
+                {
+                    return false;
+                }
+
+                for (var first = 0; first < cells.Rows; first += StripRows)
+                {
+                    var rows = Math.Min(StripRows, cells.Rows - first);
+                    if (!FloatArrays.HasPart(Alphamaps, first * cells.Columns * Layers.Length, data.GetAlphamaps(cells.Column, cells.Row + first, cells.Columns, rows)))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
             }
         }
     }

@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityAiBridge.Sdk;
 using UnityEditor;
@@ -13,6 +14,10 @@ namespace UnityAiBridge.Tools
     /// <summary>A terrain of an open scene and the file with its relief, as they were when a tool has started. Main thread only.</summary>
     internal sealed class TerrainTarget
     {
+        private readonly int _textures;
+        private readonly int _grass;
+        private readonly DetailScatterMode _scatterMode;
+
         public TerrainTarget(Terrain terrain, string path)
         {
             Terrain = terrain;
@@ -21,6 +26,9 @@ namespace UnityAiBridge.Tools
             Position = terrain.transform.position;
             Size = Data.size;
             Resolution = Data.heightmapResolution;
+            _textures = Data.alphamapResolution;
+            _grass = Data.detailResolution;
+            _scatterMode = Data.detailScatterMode;
         }
 
         public Terrain Terrain { get; }
@@ -36,7 +44,34 @@ namespace UnityAiBridge.Tools
 
         public int Resolution { get; }
 
-        /// <summary>For a tool that has waited: what it has calculated fits only the terrain that it has seen.</summary>
+        /// <summary>
+        /// Brings the strokes of the user into the arrays that a tool reads. A brush works on the graphics card, and Unity reads its strokes back only when the button of
+        /// the mouse is released. Until then the arrays are old, and writing one of them back would lose the stroke.
+        /// </summary>
+        public static void Sync(TerrainData data)
+        {
+            data.SyncHeightmap();
+            if (data.alphamapTextureCount > 0)
+            {
+                data.SyncTexture(TerrainData.AlphamapTextureName);
+            }
+        }
+
+        /// <summary>For the answer of every tool that changes the data: a terrain that was duplicated in the scene has the same file.</summary>
+        public void WarnOfOthers(List<string> warnings)
+        {
+            const int MaxNamed = 10;
+            var others = SceneAccess.AllRoots().SelectMany(r => r.GetComponentsInChildren<Terrain>(true)).Where(t => t != Terrain && t.terrainData == Data)
+                .Select(t => ScenePaths.Of(t.transform) ?? t.name).ToList();
+            if (others.Count > 0)
+            {
+                warnings.Add(
+                    $"The file '{Path}' is also the data of {string.Join(", ", others.Take(MaxNamed))}{(others.Count > MaxNamed ? ", ..." : "")}: every change of one of these terrains shows on all of them. "
+                    + "To part them, copy the file with copy_asset and set the copy as m_TerrainData of the Terrain and of the TerrainCollider of the other one.");
+            }
+        }
+
+        /// <summary>For a tool that has waited: what it has calculated fits only the terrain that it has seen. Also <see cref="Sync"/>, for the comparison that follows.</summary>
         /// <exception cref="ToolException">The terrain is gone, is another one, or the editor plays. Call it before the first change.</exception>
         public void RequireSame()
         {
@@ -50,6 +85,8 @@ namespace UnityAiBridge.Tools
                 : Terrain.terrainData != Data ? "it has got other terrain data"
                 : AssetDatabase.GetAssetPath(Data) != Path ? "its terrain data was moved to another file"
                 : Data.size != Size || Data.heightmapResolution != Resolution ? "its size or its resolution was changed"
+                : Data.alphamapResolution != _textures ? "the resolution of its texture map was changed"
+                : Data.detailResolution != _grass || Data.detailScatterMode != _scatterMode ? "the resolution or the scatter mode of its grass was changed"
                 : Terrain.transform.position != Position ? "it was moved"
                 : null;
             if (change != null)
@@ -57,6 +94,8 @@ namespace UnityAiBridge.Tools
                 throw new ToolException(
                     ToolErrorCodes.WrongEditorState, $"The terrain is not as it was when the calculation started: {change}. Nothing was changed.", "Look at the terrain again, then repeat the command.");
             }
+
+            Sync(Data!);
         }
     }
 
@@ -86,6 +125,7 @@ namespace UnityAiBridge.Tools
                     ToolErrorCodes.InvalidArguments, $"The terrain '{reference}' has no terrain data: its file is missing or was never set.", "create_terrain makes a new terrain with its data.");
             }
 
+            TerrainTarget.Sync(terrain.terrainData);
             return new TerrainTarget(terrain, AssetDatabase.GetAssetPath(terrain.terrainData));
         }
 

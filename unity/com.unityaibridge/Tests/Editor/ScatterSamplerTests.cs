@@ -228,13 +228,28 @@ namespace UnityAiBridge.Editor.Tests
             var rules = new TerrainScatterRules { Exclude = new List<TerrainRegion> { new TerrainRegion { X = 0, Z = 0, Width = 100, Length = 200 } } };
             var cells = new SampleRect(0, 0, 100, 100);
 
-            var grid = ScatterSampler.DetailCounts(Flat(rules), cells, 100, Vector3.zero, new Vector3(200, 100, 200), 0.5f, 16, CancellationToken.None);
+            var grid = ScatterSampler.DetailCounts(Flat(rules), cells, 100, Vector3.zero, new Vector3(200, 100, 200), 0.5f, 16, 1, CancellationToken.None);
 
             Assert.That(grid.Counts[10, 80], Is.EqualTo(8));
             Assert.That(grid.Counts[10, 20], Is.EqualTo(0), "Excluded.");
             Assert.That(grid.Planted, Is.EqualTo(50 * 100));
-            var full = ScatterSampler.DetailCounts(Flat(null), cells, 100, Vector3.zero, new Vector3(200, 100, 200), 1f, 16, CancellationToken.None);
+            var full = ScatterSampler.DetailCounts(Flat(null), cells, 100, Vector3.zero, new Vector3(200, 100, 200), 1f, 16, 1, CancellationToken.None);
             Assert.That(full.Counts.Cast<int>().Max(), Is.EqualTo(16));
+        }
+
+        [Test]
+        public void Thin_grass_stands_in_some_cells_that_the_seed_chooses_whatever_the_region_is()
+        {
+            var size = new Vector3(200, 100, 200);
+            int[,] Grow(SampleRect cells, int seed) => ScatterSampler.DetailCounts(Flat(null), cells, 100, Vector3.zero, size, 0.001f, 16, seed, CancellationToken.None).Counts;
+
+            var all = Grow(new SampleRect(0, 0, 100, 100), 1);
+
+            Assert.That(all.Cast<int>().Sum(), Is.InRange(100, 220), "0.016 of 10000 cells.");
+            Assert.That(Grow(new SampleRect(0, 0, 100, 100), 1), Is.EqualTo(all));
+            Assert.That(Grow(new SampleRect(0, 0, 100, 100), 2), Is.Not.EqualTo(all));
+            var part = Grow(new SampleRect(40, 20, 50, 30), 1);
+            Assert.That(Enumerable.Range(0, 1500).All(i => part[i / 50, i % 50] == all[20 + i / 50, 40 + i % 50]), Is.True);
         }
 
         [Test]
@@ -245,8 +260,8 @@ namespace UnityAiBridge.Editor.Tests
             var cells = new SampleRect(0, 0, 50, 50);
 
             // The flat ground is at 50 m.
-            Assert.That(ScatterSampler.DetailCounts(Flat(inside), cells, 50, Vector3.zero, new Vector3(200, 100, 200), 1f, 16, CancellationToken.None).Planted, Is.EqualTo(2500));
-            Assert.That(ScatterSampler.DetailCounts(Flat(outside), cells, 50, Vector3.zero, new Vector3(200, 100, 200), 1f, 16, CancellationToken.None).Planted, Is.EqualTo(0));
+            Assert.That(ScatterSampler.DetailCounts(Flat(inside), cells, 50, Vector3.zero, new Vector3(200, 100, 200), 1f, 16, 1, CancellationToken.None).Planted, Is.EqualTo(2500));
+            Assert.That(ScatterSampler.DetailCounts(Flat(outside), cells, 50, Vector3.zero, new Vector3(200, 100, 200), 1f, 16, 1, CancellationToken.None).Planted, Is.EqualTo(0));
         }
 
         [Test]
