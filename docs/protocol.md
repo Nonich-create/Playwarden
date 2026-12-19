@@ -125,6 +125,7 @@
 | `SCENE_DIRTY` | в сцене есть несохранённые изменения, и `unsaved` не разрешает их сохранить или отбросить; сцена без пути при `save`; в Prefab Mode есть несохранённые изменения, а инструмент закрыл бы этот префаб или взял его файл; UXML, USS или папку с ними открывает UI Builder с несохранёнными изменениями |
 | `ASSET_IN_USE` | на ассет кто-то ссылается; в ответе список мест; `force` снимает отказ. Отказ для UXML, открытого в UI Builder, снимает только закрытый документ |
 | `ASSET_EXISTS` | по целевому пути уже есть ассет |
+| `TERRAIN_LIMIT_EXCEEDED` | `scatter_trees` попросили о более чем 50 000 мест для деревьев за один вызов (расчёт по плотности и области, до любых изменений); в подсказке: снизить плотность или сажать частями через `region` |
 | `PREFAB_IMMUTABLE` | префаб нельзя менять: модельный, из пакета только для чтения, или вложенность без `targetAsset` |
 | `CLIP_READ_ONLY` | анимационный клип нельзя менять: он из модельного файла (FBX), и Unity делает его заново при каждом импорте |
 | `TMP_RESOURCES_MISSING` | в проекте нет ресурсов TextMeshPro, без которых текст не виден; их добавляет `import_tmp_resources` |
@@ -151,6 +152,8 @@
 `AMBIGUOUS_OBJECT`, `ACCESS_DENIED`, `WRONG_EDITOR_STATE`, `TOOL_FAILED`, `SCENE_DIRTY`, `ASSET_IN_USE`, `ASSET_EXISTS`,
 `PREFAB_IMMUTABLE`, `INPUT_BACKEND_UNSUPPORTED`, `UI_BLOCKED`, `TMP_RESOURCES_MISSING`, `UXML_INVALID`,
 `CLIP_READ_ONLY`, `AGENT_STOPPED`. Остальные ставит сам мост.
+
+Инструменты ландшафта добавляют к ним `TERRAIN_LIMIT_EXCEEDED`.
 
 ## Что видит агент
 

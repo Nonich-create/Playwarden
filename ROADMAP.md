@@ -25,7 +25,7 @@
 |---|---|
 | [05-project-ops](docs/plans/20261217-05-project-ops.md) | Тесты проекта, профайлер, настройки, пакеты, сборка |
 | [08-rendering-physics-nav](docs/plans/20261217-08-rendering-physics-nav.md) | Материалы, свет, камеры, физика, NavMesh |
-| [09-terrain](docs/plans/20261217-09-terrain.md) | Ландшафт |
+| [09-terrain](docs/plans/20261217-09-terrain.md) | Ландшафт: сделан, описан в [docs/terrain.md](docs/terrain.md) |
 
 ## Идеи без плана
 

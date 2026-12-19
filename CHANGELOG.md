@@ -4,6 +4,10 @@
 
 ## [Не выпущено]
 
+### Добавлено (ландшафт)
+- Ландшафт (план `docs/plans/20261217-09-terrain.md`, [docs/terrain.md](docs/terrain.md)): `create_terrain`, `sculpt_terrain`, `set_terrain_layers`, `paint_terrain`,
+  `scatter_trees`, `scatter_details`, `clear_vegetation`, `place_on_terrain`, `get_terrain_info`, `analyze_terrain`, `sample_terrain`; один seed даёт один результат.
+
 ### Добавлено (контроль изменений)
 - Контроль изменений (план `docs/plans/20261217-04-change-control.md`, [docs/undo-and-checkpoints.md](docs/undo-and-checkpoints.md)):
   - история с описанием изменений: `get_operation_history` (объекты и файлы каждой команды, `mayHaveChangedMore`), `get_changes_since` (что изменилось

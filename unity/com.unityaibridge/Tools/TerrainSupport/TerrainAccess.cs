@@ -1,0 +1,135 @@
+#nullable enable
+
+using System;
+using System.Linq;
+using UnityAiBridge.Sdk;
+using UnityEditor;
+using UnityEngine;
+using Object = UnityEngine.Object;
+using PackageInfo = UnityEditor.PackageManager.PackageInfo;
+
+namespace UnityAiBridge.Tools
+{
+    /// <summary>A terrain of an open scene and the file with its relief, as they were when a tool has started. Main thread only.</summary>
+    internal sealed class TerrainTarget
+    {
+        public TerrainTarget(Terrain terrain, string path)
+        {
+            Terrain = terrain;
+            Data = terrain.terrainData;
+            Path = path;
+            Position = terrain.transform.position;
+            Size = Data.size;
+            Resolution = Data.heightmapResolution;
+        }
+
+        public Terrain Terrain { get; }
+
+        public TerrainData Data { get; }
+
+        /// <summary>The asset file of <see cref="Data"/>.</summary>
+        public string Path { get; }
+
+        public Vector3 Position { get; }
+
+        public Vector3 Size { get; }
+
+        public int Resolution { get; }
+
+        /// <summary>For a tool that has waited: what it has calculated fits only the terrain that it has seen.</summary>
+        /// <exception cref="ToolException">The terrain is gone, is another one, or the editor plays. Call it before the first change.</exception>
+        public void RequireSame()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                throw new ToolException(
+                    ToolErrorCodes.WrongEditorState, "The editor has entered Play Mode while the terrain was being calculated. Nothing was changed.", "Call exit_play_mode first, then repeat the command.");
+            }
+
+            var change = Terrain == null || Data == null ? "its scene was closed, or it was deleted"
+                : Terrain.terrainData != Data ? "it has got other terrain data"
+                : AssetDatabase.GetAssetPath(Data) != Path ? "its terrain data was moved to another file"
+                : Data.size != Size || Data.heightmapResolution != Resolution ? "its size or its resolution was changed"
+                : Terrain.transform.position != Position ? "it was moved"
+                : null;
+            if (change != null)
+            {
+                throw new ToolException(
+                    ToolErrorCodes.WrongEditorState, $"The terrain is not as it was when the calculation started: {change}. Nothing was changed.", "Look at the terrain again, then repeat the command.");
+            }
+        }
+    }
+
+    /// <summary>Finds the terrain that a tool works with. Shared by the tools of terrains.</summary>
+    internal static class TerrainAccess
+    {
+        private const int MaxListed = 10;
+
+        private static readonly string[] Modules = { "com.unity.modules.terrain", "com.unity.modules.terrainphysics" };
+
+        /// <param name="reference">A terrain object of an open scene, or its Terrain component.</param>
+        /// <exception cref="ToolException">There is no such terrain in the open scenes, or it has no terrain data.</exception>
+        public static TerrainTarget Find(ToolContext context, string reference)
+        {
+            var found = context.Objects.Resolve<Object>(reference);
+            var terrain = found as Terrain ?? (found is GameObject go ? go.GetComponent<Terrain>() : null);
+            if (terrain == null)
+            {
+                throw new ToolException(
+                    ToolErrorCodes.InvalidArguments, $"'{reference}' is {(found is GameObject ? "an object without a Terrain component" : "a " + found.GetType().Name)}, not a terrain.", Advice());
+            }
+
+            SceneAccess.RequireSceneObject(terrain.gameObject, reference);
+            if (terrain.terrainData == null)
+            {
+                throw new ToolException(
+                    ToolErrorCodes.InvalidArguments, $"The terrain '{reference}' has no terrain data: its file is missing or was never set.", "create_terrain makes a new terrain with its data.");
+            }
+
+            return new TerrainTarget(terrain, AssetDatabase.GetAssetPath(terrain.terrainData));
+        }
+
+        /// <summary><see cref="Find"/> for a tool that changes the terrain data.</summary>
+        /// <exception cref="ToolException">There is no such terrain, or its data is in no file that may be changed.</exception>
+        public static TerrainTarget FindEditable(ToolContext context, string reference)
+        {
+            var target = Find(context, reference);
+            if (target.Path.Length == 0 || !AssetDatabase.IsNativeAsset(target.Data))
+            {
+                throw new ToolException(
+                    ToolErrorCodes.InvalidArguments,
+                    $"The terrain data of '{reference}' is not in an asset file of its own, so a change of it could not be undone.",
+                    "create_terrain makes a terrain with such a file.");
+            }
+
+            AssetPaths.RequireInProject(target.Path, target.Path);
+            AssetPaths.RequireWritable(target.Path);
+            return target;
+        }
+
+        /// <summary>
+        /// The editor has the classes of terrains also when the project has switched their modules off. The game then has none, and its scripts do not compile with them.
+        /// </summary>
+        /// <param name="isRegistered">Tells whether the project has a package; set only by tests.</param>
+        /// <exception cref="ToolException">A module is switched off.</exception>
+        public static void RequireModules(Func<string, bool>? isRegistered = null)
+        {
+            var missing = Modules.Where(m => !(isRegistered ?? PackageInfo.IsPackageRegistered)(m)).ToList();
+            if (missing.Count > 0)
+            {
+                throw new ToolException(
+                    ToolErrorCodes.WrongEditorState,
+                    $"The project has no terrains: it does not include {string.Join(" and ", missing)}. Nothing was created.",
+                    "Ask the user to turn on Terrain and Terrain Physics: Window > Package Manager > Built-in.");
+            }
+        }
+
+        private static string Advice()
+        {
+            var terrains = SceneAccess.AllRoots().SelectMany(r => r.GetComponentsInChildren<Terrain>(true)).Select(t => ScenePaths.Of(t.transform) ?? t.name).ToList();
+            return terrains.Count == 0
+                ? "The open scenes have no terrain. create_terrain makes one."
+                : $"Terrains of the open scenes: {string.Join(", ", terrains.Take(MaxListed))}{(terrains.Count > MaxListed ? ", ..." : "")}.";
+        }
+    }
+}

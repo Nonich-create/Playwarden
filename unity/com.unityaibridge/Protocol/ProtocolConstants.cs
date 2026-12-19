@@ -67,6 +67,9 @@ namespace UnityAiBridge.Protocol
 
         /// <summary>The user has pressed Emergency Stop in the editor: no command is run until the user presses Start.</summary>
         public const string AgentStopped = "AGENT_STOPPED";
+
+        /// <summary>A terrain tool was asked for more plants than one call may try.</summary>
+        public const string TerrainLimitExceeded = "TERRAIN_LIMIT_EXCEEDED";
     }
 
     public enum EditorState

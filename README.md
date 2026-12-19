@@ -49,7 +49,7 @@
   На вызовы он отвечает быстро: в тестах 1–21 мс. Модальное окно останавливает главный поток: `get_editor_status` покажет это.
 - Если при старте Unity есть ошибки компиляции, он входит в Safe Mode и пакет не загружается. Тогда
   `get_editor_status` отдаёт из `Editor.log` только строки `error CS`.
-- Нет инструментов для ландшафта, сборки и тестов проекта. См. [ROADMAP.md](ROADMAP.md).
+- Нет инструментов для сборки и тестов проекта. Ландшафт: не проверены URP и HDRP, деревья из настоящих моделей, сборка с ландшафтом. См. [ROADMAP.md](ROADMAP.md).
 - Ассеты, префабы и скрипты:
   - ссылки на ассет ищутся в `Assets/`, во встроенных (embedded) и локальных (`file:`) пакетах и в несохранённых изменениях открытого,
     в остальных пакетах — нет; `find_unused_assets` приблизителен: он не видит ассеты, которые код грузит по имени;
@@ -230,6 +230,11 @@ Claude Code во всех папках. Тогда сессия вне прое�
 инструментов MCP. Объект указывается параметром `target`: `id`, путь `/Root/Child` (с индексом `/Root/Child[1]`),
 путь ассета `Assets/...` или `GlobalObjectId_V1-...`. `id` действует до перезагрузки сцены. Если в ответе нет пути, берите `id`.
 Правила путей: [docs/protocol.md](docs/protocol.md), раздел «Ссылки на объекты».
+
+Ландшафт (категория `Terrain`, Edit Mode; подробности и пример острова с горой — [docs/terrain.md](docs/terrain.md)):
+`create_terrain`, `sculpt_terrain`, `set_terrain_layers`, `paint_terrain`, `scatter_trees`, `scatter_details`, `clear_vegetation` (`AssetWrite`),
+`place_on_terrain` (`SceneWrite`), `get_terrain_info`, `analyze_terrain`, `sample_terrain` (`ReadOnly`). Тот же seed даёт тот же рельеф и лес; файл данных возвращает `undo_operation`.
+Пример: `create_terrain`, `sculpt_terrain` (гора, площадка), `set_terrain_layers`, `paint_terrain` (трава на пологом, камень на крутом), `scatter_trees`, `analyze_terrain`.
 
 Свои инструменты: [docs/custom-tools.md](docs/custom-tools.md).
 

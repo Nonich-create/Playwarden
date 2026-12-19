@@ -10,6 +10,7 @@ using UnityAiBridge.Editor.Objects;
 using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
+using FileStates = System.Collections.Generic.IReadOnlyList<(string Path, string Change, bool IsFolder)>;
 
 namespace UnityAiBridge.Editor.History
 {
@@ -530,7 +531,7 @@ namespace UnityAiBridge.Editor.History
 
             try
             {
-                var own = OwnWork(recording);
+                var own = OwnWork(recording, out var described);
                 if (own.Files.Count + own.Objects.Count > 0)
                 {
                     Closed?.Invoke(own);
@@ -539,7 +540,7 @@ namespace UnityAiBridge.Editor.History
                 var known = Join(recording);
                 if (!recording.Attempt || recording.Finished || known.SinceWrite == null || known.SinceWrite.Elapsed >= WriteInterval)
                 {
-                    Write(known, when);
+                    Write(known, when, described);
                 }
             }
             catch (Exception e)
@@ -602,7 +603,7 @@ namespace UnityAiBridge.Editor.History
             return known;
         }
 
-        private void Write(Known known, string when)
+        private void Write(Known known, string when, FileStates? described = null)
         {
             known.Unwritten = false;
             if (known.OfAttempt)
@@ -613,7 +614,7 @@ namespace UnityAiBridge.Editor.History
             try
             {
                 var entry = _journal.TryGet(known.RequestId, out var found) ? found : null;
-                var set = Build(known, entry);
+                var set = Build(known, entry, described);
                 if (set == null || IsKnown(set, entry))
                 {
                     return;
@@ -630,16 +631,24 @@ namespace UnityAiBridge.Editor.History
         }
 
         // What this record alone has, for those who want to know whose a change is. A file that is imported later is the work of the command too.
-        private ChangeSet OwnWork(Recording recording)
+        // "described" is what the files of the command are now, when it was asked for: comparing a big file takes long enough to do it once.
+        private ChangeSet OwnWork(Recording recording, out FileStates? described)
         {
+            described = null;
             var paths = new List<string>(recording.Files);
             try
             {
                 if (!recording.Attempt)
                 {
-                    paths.AddRange(recording.Waits
-                        ? _files.GetChanges(recording.RequestId).Select(c => c.Path)
-                        : _files.DescribeChanges(recording.RequestId).Select(c => c.Path));
+                    if (recording.Waits)
+                    {
+                        paths.AddRange(_files.GetChanges(recording.RequestId).Select(c => c.Path));
+                    }
+                    else
+                    {
+                        described = _files.DescribeChanges(recording.RequestId);
+                        paths.AddRange(described.Select(c => c.Path));
+                    }
                 }
             }
             catch (System.IO.IOException e)
@@ -662,12 +671,12 @@ namespace UnityAiBridge.Editor.History
         }
 
         // "entry" is what the journal has already.
-        private ChangeSet? Build(Known known, JournalEntry? entry)
+        private ChangeSet? Build(Known known, JournalEntry? entry, FileStates? described)
         {
             var files = new List<ChangedFile>();
             try
             {
-                files.AddRange(_files.DescribeChanges(known.RequestId).Select(
+                files.AddRange((described ?? _files.DescribeChanges(known.RequestId)).Select(
                     f => new ChangedFile { Path = f.IsFolder ? f.Path + "/" : f.Path, Change = f.Change }));
                 if (!known.AllFiles)
                 {

@@ -42,5 +42,8 @@ namespace UnityAiBridge.Sdk
         public const string UxmlInvalid = "UXML_INVALID";
 
         public const string AgentStopped = "AGENT_STOPPED";
+
+        // Terrain tools.
+        public const string TerrainLimitExceeded = "TERRAIN_LIMIT_EXCEEDED";
     }
 }
