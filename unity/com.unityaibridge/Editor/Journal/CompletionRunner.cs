@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using UnityAiBridge.Editor.Objects;
 using UnityAiBridge.Editor.Registry;
 using UnityAiBridge.Protocol;
 using UnityAiBridge.Sdk;
@@ -152,6 +153,8 @@ namespace UnityAiBridge.Editor.Journal
                 return true;
             }
 
+            // Null in a context that is not of a command.
+            using var prefabs = context.Prefabs as PrefabScope;
             // Only when the tool needs it: every new group ends the Undo step that the user is in.
             var scope = operation.UsesUndo ? UndoScope.Open(operation.Tool) : null;
             if (cancel)
@@ -163,7 +166,11 @@ namespace UnityAiBridge.Editor.Journal
             try
             {
                 var before = operation.State.ToString(Formatting.None);
-                if (!completion.TryComplete(context, operation.State, out result))
+                var finished = completion.TryComplete(context, operation.State, out result);
+                // The contents are loaded for one attempt only: nobody knows when the next one comes.
+                prefabs?.Save();
+                prefabs?.Dispose();
+                if (!finished)
                 {
                     result = null;
                     scope?.Complete();

@@ -31,7 +31,60 @@ namespace UnityAiBridge.Tools
         public int DescendantCount { get; set; }
     }
 
-    /// <summary>Reading, creating, changing and deleting objects of the open scenes.</summary>
+    public sealed class DuplicatedObject
+    {
+        public ObjectRef Source { get; set; } = new ObjectRef();
+
+        public GameObjectInfo Copy { get; set; } = new GameObjectInfo();
+    }
+
+    public sealed class DuplicateResult
+    {
+        public List<DuplicatedObject> Copies { get; set; } = new List<DuplicatedObject>();
+    }
+
+    public sealed class UpdateResult
+    {
+        public List<GameObjectInfo> Objects { get; set; } = new List<GameObjectInfo>();
+    }
+
+    public sealed class SelectionResult
+    {
+        public List<ObjectRef> Selected { get; set; } = new List<ObjectRef>();
+    }
+
+    /// <summary>The values that update_game_objects gives to each object; those that are left out do not change.</summary>
+    public sealed class ObjectChanges
+    {
+        [ToolParam("New name.")]
+        public string? Name { get; set; }
+
+        [ToolParam("Id or path of the new parent. The objects keep their place in the scene.")]
+        public string? Parent { get; set; }
+
+        [ToolParam("True: makes the objects roots of their scenes.")]
+        public bool? Unparent { get; set; }
+
+        [ToolParam("Switches the objects on or off.")]
+        public bool? Active { get; set; }
+
+        [ToolParam("New tag, which must exist in the project.")]
+        public string? Tag { get; set; }
+
+        [ToolParam("New layer: its name, or its number as text.")]
+        public string? Layer { get; set; }
+
+        [ToolParam("New position.")]
+        public Vector3? Position { get; set; }
+
+        [ToolParam("New rotation in Euler angles, degrees.")]
+        public Vector3? Rotation { get; set; }
+
+        [ToolParam("New scale.")]
+        public Vector3? Scale { get; set; }
+    }
+
+    /// <summary>Reading, creating, changing and deleting objects of the open scenes and inside of prefab files.</summary>
     public static class GameObjectTools
     {
         private const string Category = "Scene";
@@ -43,7 +96,7 @@ namespace UnityAiBridge.Tools
             Category = Category, Access = AccessLevel.ReadOnly)]
         public static GameObjectInfo GetGameObject(
             ToolContext context,
-            [ToolParam("Id, scene path (/Root/Child[1]), asset path of a prefab, or GlobalObjectId.")] string target)
+            [ToolParam("Id, scene path (/Root/Child[1]), asset path of a prefab, a place inside of it (Assets/Enemy.prefab#/Enemy/Weapon), or GlobalObjectId.")] string target)
         {
             return GameObjectInfo.Of(context.Objects, context.Objects.Resolve<GameObject>(target));
         }
@@ -57,7 +110,7 @@ namespace UnityAiBridge.Tools
             ToolContext context,
             [ToolParam("Name of the object. Default: the name of the primitive, or GameObject.")] string? name = null,
             [ToolParam("Makes a primitive: Cube, Sphere, Capsule, Cylinder, Plane or Quad. Default: an empty object.")] PrimitiveType? primitive = null,
-            [ToolParam("Id or path of the parent. Default: the object is a root.")] string? parent = null,
+            [ToolParam("Id or path of the parent; inside of a prefab file: Assets/Enemy.prefab#/Enemy. Default: the object is a root.")] string? parent = null,
             [ToolParam("Name, path or #index of the scene for a root object. Default: the active scene.")] string? scene = null,
             [ToolParam("Position, in the space given by 'space'. Default: 0, 0, 0.")] Vector3? position = null,
             [ToolParam("Rotation in Euler angles, degrees. Default: none.")] Vector3? rotation = null,
@@ -72,7 +125,7 @@ namespace UnityAiBridge.Tools
             var parentObject = parent != null ? context.Objects.Resolve<GameObject>(parent) : null;
             if (parentObject != null)
             {
-                SceneAccess.RequireSceneObject(parentObject, parent!);
+                parentObject = SceneAccess.Editable(context, parentObject, parent!);
             }
 
             var sceneTarget = scene != null ? SceneAccess.Find(scene) : (Scene?)null;
@@ -93,6 +146,11 @@ namespace UnityAiBridge.Tools
             if (parentObject == null && sceneTarget != null && sceneTarget.Value != go.scene)
             {
                 SceneManager.MoveGameObjectToScene(go, sceneTarget.Value);
+            }
+            else if (parentObject != null && SceneAccess.IsInPrefab(parentObject))
+            {
+                // Before Undo learns of it: the open scene must not count as changed.
+                SceneManager.MoveGameObjectToScene(go, parentObject.scene);
             }
 
             Undo.RegisterCreatedObjectUndo(go, "Create " + go.name);
@@ -132,10 +190,15 @@ namespace UnityAiBridge.Tools
             Category = Category, Destructive = true)]
         public static DeleteResult DeleteGameObject(
             ToolContext context,
-            [ToolParam("Id or scene path of the object.")] string target)
+            [ToolParam("Id or scene path of the object, or its place inside of a prefab file: Assets/Enemy.prefab#/Enemy/Weapon.")] string target)
         {
-            var go = context.Objects.Resolve<GameObject>(target);
-            SceneAccess.RequireSceneObject(go, target);
+            var go = SceneAccess.Editable(context, context.Objects.Resolve<GameObject>(target), target);
+            if (SceneAccess.IsPrefabRoot(go))
+            {
+                throw new ToolException(
+                    ToolErrorCodes.InvalidArguments, $"'{target}' is the root of the prefab and cannot be deleted.", "To delete the whole prefab file use delete_assets.");
+            }
+
             if (SceneAccess.IsFixedPrefabPart(go))
             {
                 throw new ToolException(
@@ -167,7 +230,7 @@ namespace UnityAiBridge.Tools
             Category = Category)]
         public static GameObjectInfo SetTransform(
             ToolContext context,
-            [ToolParam("Id or scene path of the object.")] string target,
+            [ToolParam("Id or scene path of the object, or its place inside of a prefab file: Assets/Enemy.prefab#/Enemy/Weapon.")] string target,
             [ToolParam("New position, in the space given by 'space'.")] Vector3? position = null,
             [ToolParam("New rotation in Euler angles, degrees.")] Vector3? rotation = null,
             [ToolParam("New scale. In world space it is reached through the local scale and is exact only below parents without rotation.")]
@@ -180,8 +243,184 @@ namespace UnityAiBridge.Tools
             [ToolParam("New layer: its name, or its number as text.")] string? layer = null,
             [ToolParam("Switches the object on or off.")] bool? active = null)
         {
-            var go = context.Objects.Resolve<GameObject>(target);
-            SceneAccess.RequireSceneObject(go, target);
+            var change = Prepare(context, target, position, rotation, scale, space, parent, unparent, name, tag, layer, active);
+            Apply(change);
+            return GameObjectInfo.Of(context.Objects, change.Go);
+        }
+
+        [BridgeTool(
+            "duplicate_game_objects",
+            "Duplicates objects with everything below them, as the Duplicate command of the editor does: each copy is next to its original, "
+            + "has a unique name, and stays an instance of its prefab with the same overrides. The whole call is one undo step. "
+            + "A target that is missing or that lies below another target stops the call before anything is copied.",
+            Category = Category)]
+        public static DuplicateResult DuplicateGameObjects(
+            ToolContext context,
+            [ToolParam("Ids or scene paths of the objects to duplicate.")] string[] targets)
+        {
+            var objects = ResolveAll(context, targets, true);
+            RequireScenesOrPrefabs(objects);
+            for (var i = 0; i < objects.Count; i++)
+            {
+                if (SceneAccess.IsPrefabRoot(objects[i]))
+                {
+                    throw new ToolException(
+                        ToolErrorCodes.InvalidArguments, $"'{targets[i]}' is the root of the prefab, and a prefab has only one.", "To copy the whole prefab file use copy_asset.");
+                }
+
+                if (objects.Any(other => other != objects[i] && objects[i].transform.IsChildOf(other.transform)))
+                {
+                    throw new ToolException(
+                        ToolErrorCodes.InvalidArguments,
+                        $"'{targets[i]}' lies below another target, so its copy would be made twice.",
+                        "Give only the topmost objects.");
+                }
+
+                if (SceneAccess.IsFixedPrefabPart(objects[i]))
+                {
+                    throw new ToolException(
+                        ToolErrorCodes.InvalidArguments,
+                        $"'{targets[i]}' is a part of a prefab instance and cannot be duplicated on its own.",
+                        "Duplicate the whole prefab instance, or unpack the prefab first.");
+                }
+            }
+
+            var result = new DuplicateResult();
+            foreach (var go in objects)
+            {
+                // Object.Instantiate would cut the connection to the prefab. This one also gives the name, the place and the Undo step.
+                var copy = GameObjectUtility.DuplicateGameObject(go);
+                if (copy == null)
+                {
+                    throw new ToolException(ToolErrorCodes.ToolFailed, $"Unity could not duplicate '{go.name}'.", "The reason is in the Unity console.");
+                }
+
+                SceneAccess.MarkDirty(copy);
+                result.Copies.Add(new DuplicatedObject
+                {
+                    Source = new ObjectRef { Id = context.Objects.GetId(go), Name = go.name },
+                    Copy = GameObjectInfo.Of(context.Objects, copy)
+                });
+            }
+
+            return result;
+        }
+
+        [BridgeTool(
+            "update_game_objects",
+            "Gives several objects the same changes: name, parent, activity, tag, layer, position, rotation or scale. Only the given values change. "
+            + "Everything is checked before the first object changes, and the whole call is one undo step.",
+            Category = Category)]
+        public static UpdateResult UpdateGameObjects(
+            ToolContext context,
+            [ToolParam("Ids or scene paths of the objects.")] string[] targets,
+            [ToolParam("What to change; every object gets the same values.")] ObjectChanges changes,
+            [ToolParam("Space of position, rotation and scale.")] CoordinateSpace space = CoordinateSpace.Local)
+        {
+            if (changes == null)
+            {
+                throw new ToolException(ToolErrorCodes.InvalidArguments, "'changes' is missing.", "Give at least one of name, parent, unparent, active, tag, layer, position, rotation, scale.");
+            }
+
+            var objects = ResolveAll(context, targets, false);
+            var prepared = new List<Change>();
+            for (var i = 0; i < objects.Count; i++)
+            {
+                prepared.Add(Prepare(
+                    context, targets[i], changes.Position, changes.Rotation, changes.Scale, space, changes.Parent, changes.Unparent ?? false,
+                    changes.Name, changes.Tag, changes.Layer, changes.Active, objects[i]));
+            }
+
+            RequireScenesOrPrefabs(prepared.Select(c => c.Go));
+            foreach (var change in prepared)
+            {
+                Apply(change);
+            }
+
+            return new UpdateResult { Objects = prepared.Select(c => GameObjectInfo.Of(context.Objects, c.Go)).ToList() };
+        }
+
+        [BridgeTool(
+            "set_selection",
+            "Selects objects in the editor, in place of the selection now; the first one is the active object. An empty list clears the selection. "
+            + "It changes nothing in the project.",
+            Category = Category, UsesUndo = false)]
+        public static SelectionResult SetSelection(
+            ToolContext context,
+            [ToolParam("Ids or paths of objects or prefab assets. Default: none.")] string[]? targets = null)
+        {
+            var objects = ResolveAll(context, targets ?? Array.Empty<string>(), false);
+            Selection.objects = objects.Cast<UnityEngine.Object>().ToArray();
+            if (objects.Count > 0)
+            {
+                Selection.activeGameObject = objects[0];
+            }
+
+            return new SelectionResult { Selected = objects.Select(go => new ObjectRef { Id = context.Objects.GetId(go), Name = go.name }).ToList() };
+        }
+
+        /// <summary>Finds all objects before any is changed; the first that does not exist stops the call.</summary>
+        private static List<GameObject> ResolveAll(ToolContext context, string[] targets, bool requireScene)
+        {
+            if (targets == null || (targets.Length == 0 && requireScene))
+            {
+                throw new ToolException(ToolErrorCodes.InvalidArguments, "'targets' is empty.", "Give the ids or paths of at least one object.");
+            }
+
+            var objects = new List<GameObject>();
+            foreach (var target in targets)
+            {
+                var go = context.Objects.Resolve<GameObject>(target);
+                if (requireScene)
+                {
+                    go = SceneAccess.Editable(context, go, target);
+                }
+
+                if (objects.Contains(go))
+                {
+                    throw new ToolException(ToolErrorCodes.InvalidArguments, $"'{target}' is given twice.", "Name each object once.");
+                }
+
+                objects.Add(go);
+            }
+
+            return objects;
+        }
+
+        // Unity forgets the Undo step of a command that has changed a prefab, and what it has changed in a scene would stay.
+        private static void RequireScenesOrPrefabs(IEnumerable<GameObject> objects)
+        {
+            if (objects.Select(SceneAccess.IsInPrefab).Distinct().Count() > 1)
+            {
+                throw new ToolException(
+                    ToolErrorCodes.InvalidArguments,
+                    "Objects of a scene and objects inside of a prefab cannot be changed in one call. Nothing was changed.",
+                    "Call the tool once for the scene and once for the prefab.");
+            }
+        }
+
+        private sealed class Change
+        {
+            public GameObject Go = null!;
+            public GameObject? NewParent;
+            public bool Unparent;
+            public string? Name;
+            public string? Tag;
+            public int? Layer;
+            public bool? Active;
+            public Vector3? Position;
+            public Vector3? Rotation;
+            public Vector3? Scale;
+            public CoordinateSpace Space;
+            public string Reference = "";
+        }
+
+        /// <summary>Checks everything about one object; nothing is changed.</summary>
+        private static Change Prepare(
+            ToolContext context, string target, Vector3? position, Vector3? rotation, Vector3? scale, CoordinateSpace space,
+            string? parent, bool unparent, string? name, string? tag, string? layer, bool? active, GameObject? resolved = null)
+        {
+            var go = SceneAccess.Editable(context, resolved ?? context.Objects.Resolve<GameObject>(target), target);
             if (position == null && rotation == null && scale == null && parent == null && !unparent
                 && name == null && tag == null && layer == null && active == null)
             {
@@ -199,13 +438,26 @@ namespace UnityAiBridge.Tools
             var newParent = parent != null ? context.Objects.Resolve<GameObject>(parent) : null;
             if (newParent != null)
             {
-                SceneAccess.RequireSceneObject(newParent, parent!);
+                newParent = SceneAccess.Editable(context, newParent, parent!);
+                SceneAccess.RequireSamePlace(go, newParent, parent!);
                 if (newParent.transform.IsChildOf(go.transform))
                 {
                     throw new ToolException(
                         ToolErrorCodes.InvalidArguments,
                         $"'{parent}' is the object itself or lies below it, so it cannot be the parent.");
                 }
+            }
+
+            if (unparent && SceneAccess.IsInPrefab(go))
+            {
+                throw new ToolException(
+                    ToolErrorCodes.InvalidArguments, $"'{target}' is inside of a prefab, which has only one root.", "Give a 'parent' in the same prefab.");
+            }
+
+            if (name != null && name != go.name && SceneAccess.IsPrefabRoot(go))
+            {
+                throw new ToolException(
+                    ToolErrorCodes.InvalidArguments, $"'{target}' is the root of the prefab, which always has the name of the file.", "Rename the file with move_asset.");
             }
 
             if ((newParent != null || unparent) && SceneAccess.IsFixedPrefabPart(go))
@@ -216,55 +468,71 @@ namespace UnityAiBridge.Tools
                     "Move the whole prefab instance, or unpack the prefab first.");
             }
 
-            var tagName = tag != null ? NamedValues.Tag(tag) : null;
-            var layerIndex = layer != null ? NamedValues.Layer(layer) : (int?)null;
+            return new Change
+            {
+                Go = go,
+                Reference = target,
+                NewParent = newParent,
+                Unparent = unparent,
+                Name = name,
+                Tag = tag != null ? NamedValues.Tag(tag) : null,
+                Layer = layer != null ? NamedValues.Layer(layer) : (int?)null,
+                Active = active,
+                Position = position,
+                Rotation = rotation,
+                Scale = scale,
+                Space = space
+            };
+        }
 
-            if (name != null || tagName != null || layerIndex != null || active != null)
+        private static void Apply(Change change)
+        {
+            var go = change.Go;
+            if (change.Name != null || change.Tag != null || change.Layer != null || change.Active != null)
             {
                 Undo.RecordObject(go, "Change " + go.name);
             }
 
-            if (name != null)
+            if (change.Name != null)
             {
-                go.name = name;
+                go.name = change.Name;
             }
 
-            if (tagName != null)
+            if (change.Tag != null)
             {
-                go.tag = tagName;
+                go.tag = change.Tag;
             }
 
-            if (layerIndex != null)
+            if (change.Layer != null)
             {
-                go.layer = layerIndex.Value;
+                go.layer = change.Layer.Value;
             }
 
-            if (active != null)
+            if (change.Active != null)
             {
-                go.SetActive(active.Value);
+                go.SetActive(change.Active.Value);
             }
 
-            if (newParent != null || unparent)
+            if (change.NewParent != null || change.Unparent)
             {
-                var wanted = newParent != null ? newParent.transform : null;
+                var wanted = change.NewParent != null ? change.NewParent.transform : null;
                 Undo.SetTransformParent(go.transform, wanted, true, "Move " + go.name);
                 if (go.transform.parent != wanted)
                 {
                     throw new ToolException(
                         ToolErrorCodes.ToolFailed,
-                        $"Unity did not move '{target}' to its new parent.",
+                        $"Unity did not move '{change.Reference}' to its new parent.",
                         "The reason is in the Unity console.");
                 }
             }
 
-            if (position != null || rotation != null || scale != null)
+            if (change.Position != null || change.Rotation != null || change.Scale != null)
             {
                 Undo.RecordObject(go.transform, "Move " + go.name);
-                ApplyTransform(go.transform, position, rotation, scale, space);
+                ApplyTransform(go.transform, change.Position, change.Rotation, change.Scale, change.Space);
             }
 
             SceneAccess.MarkDirty(go);
-            return GameObjectInfo.Of(context.Objects, go);
         }
 
         private static void ApplyTransform(Transform transform, Vector3? position, Vector3? rotation, Vector3? scale, CoordinateSpace space)

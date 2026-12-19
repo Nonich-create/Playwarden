@@ -57,7 +57,7 @@ namespace UnityAiBridge.Tools
 
         public string Name { get; set; } = "";
 
-        /// <summary>Where the object is in the scene; null for a prefab asset and for an object that only its id leads to.</summary>
+        /// <summary>Where the object is in the scene; null inside of a prefab, where the id tells it, and for an object that only its id leads to.</summary>
         public string? Path { get; set; }
 
         public string? AssetPath { get; set; }
@@ -91,16 +91,17 @@ namespace UnityAiBridge.Tools
         {
             var transform = go.transform;
             var persistent = EditorUtility.IsPersistent(go);
+            var inPrefab = !persistent && SceneAccess.IsInPrefab(go);
             return new GameObjectInfo
             {
                 Id = objects.GetId(go),
                 Name = go.name,
                 Path = persistent ? null : ScenePaths.Of(transform),
-                AssetPath = persistent ? AssetDatabase.GetAssetPath(go) : null,
-                Scene = go.scene.IsValid() ? SceneAccess.NameOf(go.scene) : null,
+                AssetPath = persistent ? AssetDatabase.GetAssetPath(go) : inPrefab ? go.scene.path : null,
+                Scene = go.scene.IsValid() && !inPrefab ? SceneAccess.NameOf(go.scene) : null,
                 ParentId = transform.parent != null ? objects.GetId(transform.parent.gameObject) : null,
                 Active = go.activeSelf,
-                ActiveInHierarchy = go.activeInHierarchy,
+                ActiveInHierarchy = SceneAccess.IsActive(go),
                 Tag = go.tag,
                 Layer = NamedValues.LayerName(go.layer),
                 IsStatic = go.isStatic,

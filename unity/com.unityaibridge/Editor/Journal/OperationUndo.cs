@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using UnityAiBridge.Editor.Objects;
 using UnityAiBridge.Editor.Security;
 using UnityAiBridge.Sdk;
 using UnityEditor;
@@ -23,7 +24,7 @@ namespace UnityAiBridge.Editor.Journal
         /// <summary>Files that are back to their state before the commands.</summary>
         public List<string>? RestoredFiles { get; set; }
 
-        /// <summary>Copies of what others had written into the restored files after the commands.</summary>
+        /// <summary>Copies of the work of others that was in the restored files: written after the commands, or saved by them together with their own.</summary>
         public List<ReplacedFile>? ReplacedFiles { get; set; }
 
         /// <summary>What the caller should know although everything is reverted.</summary>
@@ -74,7 +75,8 @@ namespace UnityAiBridge.Editor.Journal
         /// <exception cref="IOException">The list of its files cannot be read.</exception>
         public static bool HasChanges(CommandJournal journal, FileBackupService files, string requestId)
         {
-            return Collect(journal, files, requestId, UndoStack.Read(), out _)[0].HasChanges;
+            // A copy made before a change that did not happen is not a change.
+            return Collect(journal, files, requestId, UndoStack.Read(), out _)[0].HasSteps || files.HasChanged(requestId);
         }
 
         /// <param name="includeLater">Also revert what was done after the command.</param>
@@ -108,6 +110,7 @@ namespace UnityAiBridge.Editor.Journal
 
             var newestFirst = Enumerable.Reverse(later).Append(target).ToList();
             DemandAccess(newestFirst);
+            RequireNoUnsavedPrefab(newestFirst);
 
             // Before the first change: a later change of a file is nowhere else.
             var (changedFiles, unrecorded, addedFiles) = _files.FindLaterChanges(newestFirst.Select(o => o.Entry.RequestId));
@@ -163,8 +166,8 @@ namespace UnityAiBridge.Editor.Journal
             {
                 var entry = operation.Entry;
                 // An older version did not record the level. This is the lowest one that is for files.
-                var level = entry.Access ?? AccessLevel.AssetWrite;
-                if (!_policy.IsLevelEnabled(level))
+                var levels = (entry.Demanded ?? Array.Empty<AccessLevel>()).Prepend(entry.Access ?? AccessLevel.AssetWrite);
+                foreach (var level in levels.Where(l => !_policy.IsLevelEnabled(l)))
                 {
                     throw new ToolException(
                         ToolErrorCodes.AccessDenied,
@@ -172,6 +175,19 @@ namespace UnityAiBridge.Editor.Journal
                         + $"the access level '{level}' is turned off. Nothing was undone.",
                         $"Only the user can turn it on: Unity Preferences > AI Bridge > {level}.");
                 }
+            }
+        }
+
+        // Unity would ask the user in a modal window whether to load the restored file.
+        private static void RequireNoUnsavedPrefab(IEnumerable<Operation> operations)
+        {
+            var open = operations.SelectMany(o => o.Files).FirstOrDefault(PrefabScope.HasUnsavedStage);
+            if (open != null)
+            {
+                throw new ToolException(
+                    ToolErrorCodes.SceneDirty,
+                    $"'{open}' is open in Prefab Mode with unsaved changes and cannot be restored. Nothing was undone.",
+                    "Ask the user to save or to discard them.");
             }
         }
 
@@ -400,6 +416,8 @@ namespace UnityAiBridge.Editor.Journal
             public JournalEntry Entry { get; }
 
             public bool HasFiles => _files.Count > 0;
+
+            public IReadOnlyList<string> Files => _files;
 
             /// <summary>Its changes are on the Undo stack.</summary>
             public bool HasSteps { get; set; }

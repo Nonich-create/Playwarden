@@ -21,6 +21,8 @@ namespace UnityAiBridge.Editor.Objects
     /// An id is <c>&lt;editor session&gt;:&lt;entity id&gt;</c>. The entity id of an object is valid until the editor is closed,
     /// so the label tells an id of an earlier run from an id of an object that is gone. This class is the only
     /// place that turns an <see cref="EntityId"/> into text and back.
+    /// Objects inside of prefab files have no such id but a reference by their place, see <see cref="PrefabPaths"/>. It leads to
+    /// the object of the file; <see cref="IPrefabEditor.Edit{T}"/> gives the one to change.
     /// </remarks>
     internal sealed class ObjectResolver : IObjectResolver
     {
@@ -30,7 +32,8 @@ namespace UnityAiBridge.Editor.Objects
 
         private const string Formats =
             "Use an id from an earlier result, a scene path such as /Root/Child[1], "
-            + "an asset path such as Assets/Prefabs/Tree.prefab, or a GlobalObjectId.";
+            + "an asset path such as Assets/Prefabs/Tree.prefab, a place inside of a prefab such as Assets/Prefabs/Tree.prefab#/Tree/Leaf, "
+            + "or a GlobalObjectId.";
 
         private static readonly Regex IdPattern = new Regex("^([^:/\\s]+):(-?[0-9]+)$", RegexOptions.CultureInvariant);
 
@@ -66,7 +69,7 @@ namespace UnityAiBridge.Editor.Objects
             else if (text[0] == '/')
             {
                 // Spaces at the end belong to the name.
-                found = ResolveScenePath(reference!.TrimStart());
+                found = ResolvePath(reference!.TrimStart(), "", Roots()).gameObject;
             }
             else if (IdPattern.Match(text) is { Success: true } id)
             {
@@ -74,7 +77,10 @@ namespace UnityAiBridge.Editor.Objects
             }
             else if (IsAssetPath(text))
             {
-                found = ResolveAsset(text);
+                found = !AssetDatabase.AssetPathExists(text)
+                        && PrefabPaths.TrySplit(reference!.TrimStart(), out var file, out var path, out var component)
+                    ? ResolveInPrefab(file, path, component)
+                    : ResolveAsset(text);
             }
             else
             {
@@ -102,6 +108,11 @@ namespace UnityAiBridge.Editor.Objects
             if (target == null)
             {
                 throw new ArgumentNullException(nameof(target));
+            }
+
+            if (PrefabPaths.Of(target) is { } reference)
+            {
+                return reference;
             }
 
             int raw = target.GetEntityId();
@@ -178,11 +189,57 @@ namespace UnityAiBridge.Editor.Objects
             return asset;
         }
 
-        // The roots of all open scenes come first, as one list: a path does not name a scene.
-        private Object ResolveScenePath(string text)
+        private Object ResolveInPrefab(string file, string path, string? component)
+        {
+            var asset = ResolveAsset(file);
+            if (!(asset is GameObject root))
+            {
+                throw new ToolException(
+                    ToolErrorCodes.InvalidArguments, $"'{file}' is a {asset.GetType().Name}, not a prefab, so nothing after '#' can be found in it.");
+            }
+
+            var go = ResolvePath(path, file + "#", new[] { root.transform }).gameObject;
+            return component == null ? go : ComponentOf(go, component);
+        }
+
+        private Object ComponentOf(GameObject go, string component)
+        {
+            var match = SegmentPattern.Match(component);
+            var name = match.Groups["name"].Value;
+            var all = go.GetComponents<Component>().Where(c => c != null).ToList();
+            var found = all.Where(c => c.GetType().FullName == name).ToList();
+            if (found.Count == 0)
+            {
+                found = all.Where(c => c.GetType().Name == name).ToList();
+            }
+
+            if (match.Groups["index"].Success)
+            {
+                found = int.TryParse(match.Groups["index"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var n)
+                    ? found.Skip(n).Take(1).ToList()
+                    : new List<Component>();
+            }
+
+            return found.Count == 1 ? found[0] : throw new ToolException(
+                found.Count == 0 ? ToolErrorCodes.ObjectNotFound : ToolErrorCodes.AmbiguousObject,
+                found.Count == 0 ? $"'{GetId(go)}' has no component '{component}'." : $"'{GetId(go)}' has {found.Count} components '{component}'.",
+                (found.Count == 0 ? "Components: " : "Use one of these: ") + string.Join(", ", (found.Count == 0 ? all : found).Select(GetId))
+                + ". A '#' in the name of an object is written as %23.");
+        }
+
+        /// <param name="text">The path, which starts with '/'.</param>
+        /// <param name="file">What goes before the path: the prefab file with '#', or nothing for the open scenes.</param>
+        /// <param name="roots">For the open scenes the roots of all of them, as one list: a path does not name a scene.</param>
+        private Transform ResolvePath(string text, string file, IReadOnlyList<Transform> roots)
         {
             var parts = text.Substring(1).Split('/');
-            IReadOnlyList<Transform> level = Roots();
+            if (file.Length > 0)
+            {
+                parts = parts.Select(PrefabPaths.Decode).ToArray();
+                text = file + text;
+            }
+
+            var level = roots;
             Transform? found = null;
             var walked = "";
             var unreachable = new List<Transform>();
@@ -198,18 +255,18 @@ namespace UnityAiBridge.Editor.Objects
                         unreachable.Count > 0 ? AdviseId(unreachable) : "A path looks like /Root/Child or /Root/Child[1].");
                 }
 
-                found = Pick(text, walked, parts[i], level, unreachable);
+                found = Pick(text, file, walked, parts[i], level, unreachable);
                 walked += "/" + parts[i];
                 level = i + 1 < parts.Length ? Children(found) : Array.Empty<Transform>();
             }
 
-            return found!.gameObject;
+            return found!;
         }
 
         private Transform Pick(
-            string text, string walked, string part, IReadOnlyList<Transform> level, IReadOnlyList<Transform> unreachable)
+            string text, string file, string walked, string part, IReadOnlyList<Transform> level, IReadOnlyList<Transform> unreachable)
         {
-            var parent = walked.Length == 0 ? "/" : walked;
+            var parent = file + (walked.Length == 0 ? "/" : walked);
             var matches = level.Where(t => t.name == part).ToList();
             var segment = SegmentPattern.Match(part);
             var index = segment.Groups["index"];
@@ -226,12 +283,18 @@ namespace UnityAiBridge.Editor.Objects
                     : throw new ToolException(
                         ToolErrorCodes.AmbiguousObject,
                         $"{matches.Count} objects are named '{part}' at '{parent}'.",
-                        $"Add an index, for example {List(walked, matches, level)}, or use an id.");
+                        $"Add an index, for example {List(file, walked, matches, level)}, or use an id.");
             }
 
             var name = segment.Groups["name"].Value;
             var numbered = level.Where(t => t.name == name).ToList();
             var isNumbered = int.TryParse(index.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n < numbered.Count;
+            if (isNumbered && file.Length > 0)
+            {
+                // The ids are made so: a name that looks like it has an index gets one more. There is no other way to such an object.
+                return numbered[n];
+            }
+
             if (isNumbered)
             {
                 matches.Insert(0, numbered[n]);
@@ -241,7 +304,7 @@ namespace UnityAiBridge.Editor.Objects
             {
                 throw new ToolException(
                     ToolErrorCodes.ObjectNotFound,
-                    $"There is no [{index.Value}] of '{name}' at '{walked}/': {numbered.Count} objects have this name.",
+                    $"There is no [{index.Value}] of '{name}' at '{file}{walked}/': {numbered.Count} objects have this name.",
                     numbered.Count > 0 ? "Indexes start at 0." : Suggest(name, level, unreachable));
             }
 
@@ -252,17 +315,17 @@ namespace UnityAiBridge.Editor.Objects
                     isNumbered
                         ? $"'{part}' at '{parent}' can be meant in two ways: as number {n} of the objects named '{name}' and as the name '{part}' itself."
                         : $"{matches.Count} objects are named '{part}' at '{parent}'.",
-                    $"Use one of these: {List(walked, matches, level)}, or another id.");
+                    $"Use one of these: {List(file, walked, matches, level)}, or another id.");
         }
 
         // What leads to each of the objects and to nothing else.
-        private string List(string walked, List<Transform> objects, IReadOnlyList<Transform> level)
+        private string List(string file, string walked, List<Transform> objects, IReadOnlyList<Transform> level)
         {
             return string.Join(", ", objects.Take(MaxCandidates).Select(t =>
             {
                 var segment = $"{t.name}[{level.Where(o => o.name == t.name).ToList().IndexOf(t)}]";
-                var reference = level.Any(o => o.name == segment) ? GetId(t.gameObject) : $"{walked}/{segment}";
-                return $"{reference} (named '{t.name}'" + (walked.Length == 0 ? $", scene {SceneName(t.gameObject.scene)})" : ")");
+                var reference = file.Length > 0 || level.Any(o => o.name == segment) ? GetId(t.gameObject) : $"{walked}/{segment}";
+                return $"{reference} (named '{t.name}'" + (walked.Length == 0 ? SceneOf(t) : "") + ")";
             })) + (objects.Count > MaxCandidates ? ", ..." : "");
         }
 
@@ -282,7 +345,7 @@ namespace UnityAiBridge.Editor.Objects
 
         private string AdviseId(IReadOnlyList<Transform> unreachable)
         {
-            var ids = unreachable.Take(MaxCandidates).Select(t => $"{GetId(t.gameObject)} ('{t.name}', scene {SceneName(t.gameObject.scene)})");
+            var ids = unreachable.Take(MaxCandidates).Select(t => $"{GetId(t.gameObject)} ('{t.name}'{SceneOf(t)})");
             return "No path leads to an object with '/' in its name or to what is below it. Use the id: "
                    + string.Join(", ", ids) + (unreachable.Count > MaxCandidates ? ", ..." : "") + ".";
         }
@@ -293,9 +356,11 @@ namespace UnityAiBridge.Editor.Objects
                    && (path.Length == name.Length || path[name.Length] == '/' || path[name.Length] == '[');
         }
 
-        private static string SceneName(Scene scene)
+        // Nothing for an object of a prefab.
+        private static string SceneOf(Transform transform)
         {
-            return scene.name.Length == 0 ? "Untitled" : scene.name;
+            var scene = transform.gameObject.scene;
+            return !scene.IsValid() ? "" : ", scene " + (scene.name.Length == 0 ? "Untitled" : scene.name);
         }
 
         private static List<Transform> Roots()

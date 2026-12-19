@@ -163,15 +163,99 @@ namespace UnityAiBridge.Editor.Tests.Journal
             }));
         }
 
+        // ----- folders -----
+
         [Test]
-        public void Folder_cannot_be_backed_up()
+        public void Deleted_folder_comes_back_with_everything_in_it()
         {
-            Directory.CreateDirectory(Full("Assets/Dir"));
+            MakeFolder("Assets/Dir");
+            var before = Snapshot();
+            Files.For("r1").Backup("Assets/Dir");
+            Directory.Delete(Full("Assets/Dir"), true);
+            File.Delete(Full("Assets/Dir.meta"));
+            Files.RecordOutcome("r1");
 
-            var error = Assert.Throws<ToolException>(() => Files.For("r1").Backup("Assets/Dir"));
+            var (changed, unrecorded, added) = Files.FindLaterChanges(new[] { "r1" });
+            Files.Restore("r1");
 
-            Assert.That(error.Code, Is.EqualTo(ErrorCodes.InvalidArguments));
-            Assert.That(error.Message, Does.Contain("is a folder"));
+            Assert.That(changed.Concat(unrecorded).Concat(added), Is.Empty);
+            Assert.That(Snapshot(), Is.EqualTo(before));
+        }
+
+        [Test]
+        public void Moved_folder_goes_back_and_leaves_nothing_behind()
+        {
+            MakeFolder("Assets/Dir");
+            var before = Snapshot();
+            Files.For("r1").Backup("Assets/Dir");
+            Files.For("r1").RegisterCopy("Assets/Dir", "Assets/Other");
+            Directory.Move(Full("Assets/Dir"), Full("Assets/Other"));
+            File.Move(Full("Assets/Dir.meta"), Full("Assets/Other.meta"));
+            Files.RecordOutcome("r1");
+
+            Assert.That(Files.FindLaterChanges(new[] { "r1" }).Added, Is.Empty, "All files of the moved folder are known.");
+            Files.Restore("r1");
+
+            Assert.That(Snapshot(), Is.EqualTo(before));
+        }
+
+        [Test]
+        public void File_of_the_user_in_a_moved_folder_is_noticed_and_stays()
+        {
+            MakeFolder("Assets/Dir");
+            Files.For("r1").Backup("Assets/Dir");
+            Files.For("r1").RegisterCopy("Assets/Dir", "Assets/Other");
+            Directory.Move(Full("Assets/Dir"), Full("Assets/Other"));
+            Files.RecordOutcome("r1");
+            Write("Assets/Other/Sub/user.txt", "user");
+
+            Assert.That(Files.FindLaterChanges(new[] { "r1" }).Added, Is.EqualTo(new[] { "Assets/Other/Sub/user.txt" }));
+            var left = new List<string>();
+            Files.Restore("r1", new List<ReplacedFile>(), left);
+
+            Assert.That(Read("Assets/Other/Sub/user.txt"), Is.EqualTo("user"));
+            Assert.That(left, Is.EquivalentTo(new[] { "Assets/Other", "Assets/Other/Sub" }));
+            Assert.That(Read("Assets/Dir/Sub/b.txt"), Is.EqualTo("b"));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void Moved_file_stays_in_its_new_place_when_the_old_one_cannot_be_restored(bool damaged)
+        {
+            Write("Assets/a.txt", "the only content");
+            Files.For("r1").Backup("Assets/a.txt");
+            Files.For("r1").RegisterCopy("Assets/a.txt", "Assets/b.txt");
+            File.Move(Full("Assets/a.txt"), Full("Assets/b.txt"));
+            Files.RecordOutcome("r1");
+            if (damaged)
+            {
+                File.WriteAllText(Path.Combine(_store.BackupsDirectory, "r1", "0.bak"), "damaged");
+            }
+            else
+            {
+                Directory.CreateDirectory(Full("Assets/a.txt"));
+            }
+
+            var error = Assert.Throws<IOException>(() => Files.Restore("r1"));
+
+            Assert.That(error.Message, Does.Contain("2 of 2 files are not restored").And.Contain("it has the content of Assets/a.txt"));
+            Assert.That(Read("Assets/b.txt"), Is.EqualTo("the only content"));
+        }
+
+        [Test]
+        public void Backup_of_a_folder_skips_what_is_already_reported()
+        {
+            Write("Assets/Dir/a.txt", "old");
+            Files.For("r1").Backup("Assets/Dir/a.txt");
+            Write("Assets/Dir/a.txt", "newer");
+            Write("Assets/Dir/b.txt", "b");
+            Files.For("r1").Backup("Assets/Dir");
+            Directory.Delete(Full("Assets/Dir"), true);
+
+            Files.Restore("r1");
+
+            Assert.That(Read("Assets/Dir/a.txt"), Is.EqualTo("old"));
+            Assert.That(Read("Assets/Dir/b.txt"), Is.EqualTo("b"));
         }
 
         [Test]
@@ -234,6 +318,21 @@ namespace UnityAiBridge.Editor.Tests.Journal
         }
 
         [Test]
+        public void File_that_is_in_use_for_a_moment_is_restored()
+        {
+            Write("Assets/a.txt", "old");
+            Files.For("r1").Backup("Assets/a.txt");
+            Write("Assets/a.txt", "new");
+            Files.RecordOutcome("r1");
+            var reader = new FileStream(Full("Assets/a.txt"), FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var release = new System.Threading.Timer(_ => reader.Dispose(), null, 80, System.Threading.Timeout.Infinite);
+
+            Files.Restore("r1", new List<ReplacedFile>());
+
+            Assert.That(Read("Assets/a.txt"), Is.EqualTo("old"));
+        }
+
+        [Test]
         public void Copies_of_two_attempts_do_not_overwrite_each_other()
         {
             Write("Assets/a.txt", "old");
@@ -255,6 +354,49 @@ namespace UnityAiBridge.Editor.Tests.Journal
             Assert.That(File.ReadAllText(replaced.Single().KeptIn), Is.EqualTo("user 2"));
             Assert.That(Directory.GetFiles(Path.Combine(_store.BackupsDirectory, "r1")).Select(File.ReadAllText),
                 Is.EquivalentTo(new[] { "user 1", "user 2" }), "Only the later changes are left of the copies.");
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void Result_with_work_of_others_in_it_is_copied_before_it_is_replaced(bool existed)
+        {
+            if (existed)
+            {
+                Write("Assets/a.txt", "old");
+            }
+
+            var files = Files.For("r1");
+            files.Backup("Assets/a.txt");
+            files.KeepOnUndo("Assets/a.txt");
+            Write("Assets/a.txt", "mine and the user's");
+            Files.RecordOutcome("r1");
+            Assert.That(Files.FindLaterChanges(new[] { "r1" }).Changed, Is.Empty, "Nobody has changed it after the command.");
+
+            var replaced = new List<ReplacedFile>();
+            Files.Restore("r1", replaced);
+
+            Assert.That(File.Exists(Full("Assets/a.txt")) ? Read("Assets/a.txt") : null, Is.EqualTo(existed ? "old" : null));
+            Assert.That(File.ReadAllText(replaced.Single().KeptIn), Is.EqualTo("mine and the user's"));
+            Assert.Throws<InvalidOperationException>(() => files.KeepOnUndo("Assets/b.txt"), "It was not reported.");
+        }
+
+        [Test]
+        public void Copy_made_before_a_change_that_did_not_happen_is_not_a_change()
+        {
+            Write("Assets/a.txt", "old");
+            Write("Assets/a.txt.meta", "old meta");
+            Files.For("r1").Backup("Assets/a.txt");
+            Files.For("r2").RegisterCreated("Assets/b.txt");
+            Assert.That(new[] { "r1", "r2", "r3" }.Select(Files.HasChanged), Is.All.False);
+
+            Write("Assets/b.txt", "new");
+            Write("Assets/a.txt.meta", "new meta");
+            Assert.That(new[] { "r1", "r2" }.Select(Files.HasChanged), Is.All.True);
+
+            Write("Assets/a.txt.meta", "old meta");
+            Assert.That(Files.HasChanged("r1"), Is.False);
+            File.Delete(Full("Assets/a.txt"));
+            Assert.That(Files.HasChanged("r1"), Is.True);
         }
 
         [Test]
@@ -469,6 +611,25 @@ namespace UnityAiBridge.Editor.Tests.Journal
             AssertScene("new");
             Assert.That(Directory.GetFiles(Full("Assets"), "*.tmp"), Is.Empty);
             Assert.That(Directory.GetFiles(Path.Combine(_store.BackupsDirectory, "r1"), "*.current"), Is.Empty);
+        }
+
+        // With what Unity does not import: hidden files and folders, an empty folder, a .meta file without an owner.
+        private void MakeFolder(string folder)
+        {
+            Write(folder + ".meta", "meta of the folder");
+            Write(folder + "/a.txt", "a");
+            Write(folder + "/a.txt.meta", "meta a");
+            Write(folder + "/Sub/b.txt", "b");
+            Write(folder + "/Sub.meta", "meta of sub");
+            Write(folder + "/Hidden~/.c", "c");
+            Write(folder + "/lost.txt.meta", "no owner");
+            Directory.CreateDirectory(Full(folder + "/Empty"));
+        }
+
+        private List<string> Snapshot()
+        {
+            return Directory.GetFileSystemEntries(Full("Assets"), "*", SearchOption.AllDirectories).OrderBy(p => p, StringComparer.Ordinal)
+                .Select(p => p + " = " + (File.Exists(p) ? File.ReadAllText(p) : "folder")).ToList();
         }
 
         private string Full(string path)

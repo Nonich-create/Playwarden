@@ -99,7 +99,6 @@ E2E требует закрытого `unity/TestProject`, открывает о
   Кадр в игре считают по `Time.frameCount` в `EditorApplication.update`, а не по опросу раз в 100 мс: `StepDriver`, `FrameWatcher`.
 - Пространство имён сборки ввода — `UnityAiBridge.Tools.InputBackend`: `…InputSystem` закрыло бы класс `InputSystem`.
 - Ввод в игре: между нажатием и отпусканием нужен кадр; следующее событие ставить, когда обработано прежнее (`InputSystem.onEvent`).
-  На паузе Input System событий не берёт, поэтому `VirtualDevices.ReleaseAll` откладывает отпускание до её конца.
   Из кода редактора `isPressed` читает не игровой буфер: в тестах ввод читает `InputProbe` в `Update`.
 - Текстовые поля uGUI берут символы из событий окна (`EditorGUIUtility.QueueGameViewInputEvent`), не из Input System.
 - В batchmode нет ни одного настоящего устройства ввода. Размер экрана игры в коде редактора — `Handles.GetMainGameViewSize()`.
@@ -114,6 +113,16 @@ E2E требует закрытого `unity/TestProject`, открывает о
 - `Screen.height` вне кадра игры — высота рисуемого окна. Размер экрана игры брать из `ScreenPoints.Size`.
 - Клик между uGUI и панелями UI Toolkit делит EventSystem по порядку (`UiPanels`, `UGuiRuntimeInspector`); без него — сами панели.
 - Новый модуль Unity в обязательной сборке пакета — новая зависимость `com.unity.modules.*` в `package.json` (тест в `EditorToolsTests`).
+- `AssetDatabase.AssetPathToGUID` отвечает и для удалённых ассетов: проверять `AssetPathExists`. Сломанный префаб — `BrokenPrefabAsset`
+  без ошибки импорта. Запись `.cs` или `.dll` в Assets из теста может запустить компиляцию: прятать в папку `Name~`.
+  Тестовый раннер задерживает компиляцию: `isCompiling` может остаться true, ждать его нельзя, только `WaitForDomainReload`.
+- Открытие или создание любой сцены и вход в Play Mode закрывают Prefab Mode модальным вопросом: сначала `PrefabMode.RequireSaved`.
+- Работу пользователя, которую инструмент сохраняет за него (`unsaved: save`), не журналировать: отмена стёрла бы её.
+  Если она попадает в один файл с изменением инструмента, вызвать `Files.KeepOnUndo`.
+- Объекты копировать через `GameObjectUtility.DuplicateGameObject`: `Object.Instantiate` рвёт связь с префабом.
+- `EditorUtility.CollectDependencies` не возвращает `LightingDataAsset`.
+- `RequestScriptCompilation` прерывает идущую компиляцию; классы остаются старыми до перезагрузки домена.
+- `ScriptAttachTests` без `ScriptCompilationTests` в одном фильтре может сорвать прогон: оставленная компиляция перезагружает домен.
 - Процессы Unity останавливать только те, что запущены этой работой, по их id.
 
 ## Не проверено

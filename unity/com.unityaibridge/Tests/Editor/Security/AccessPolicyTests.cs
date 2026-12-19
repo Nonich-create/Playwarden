@@ -74,6 +74,20 @@ namespace UnityAiBridge.Editor.Tests.Security
             AssertDenied(policy, tool, "the access level 'AssetWrite' is turned off");
         }
 
+        [Test]
+        public void Level_that_a_call_turned_out_to_need_is_refused_in_the_same_way()
+        {
+            var policy = new AccessPolicy(PrefsKey);
+            Assert.DoesNotThrow(() => policy.Demand("cut_tree", AccessLevel.ScriptWrite));
+
+            policy.SetLevel(AccessLevel.ScriptWrite, false);
+            var error = Assert.Throws<ToolException>(() => policy.Demand("cut_tree", AccessLevel.ScriptWrite));
+
+            Assert.That(error.Code, Is.EqualTo(ToolErrorCodes.AccessDenied));
+            Assert.That(error.Message, Does.Contain("'cut_tree'").And.Contain("'ScriptWrite'"));
+            Assert.That(error.Hint, Does.Contain("Preferences > AI Bridge > ScriptWrite"));
+        }
+
         [TestCase("not json")]
         [TestCase("{}")]
         [TestCase("{\"levels\":[\"NoSuchLevel\"],\"disabledCategories\":[],\"disabledTools\":[]}")]

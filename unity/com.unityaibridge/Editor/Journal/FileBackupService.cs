@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using Newtonsoft.Json;
 using UnityAiBridge.Sdk;
 using UnityEngine;
@@ -18,6 +19,10 @@ namespace UnityAiBridge.Editor.Journal
         public const string Absent = "absent";
         public const string Folder = "folder";
 
+        /// <summary>A folder that was there before the command. Only its .meta file has a copy; its files are reported on their own.</summary>
+        [JsonIgnore]
+        public bool WasFolder => Existed && Hash == Folder;
+
         /// <summary>Relative to the project, with forward slashes.</summary>
         [JsonProperty(Required = Required.Always)]
         public string Path { get; set; } = "";
@@ -28,7 +33,7 @@ namespace UnityAiBridge.Editor.Journal
         /// <summary>The copy includes the .meta file.</summary>
         public bool HasMeta { get; set; }
 
-        /// <summary>SHA-256 of the copy. A copy that does not match is not written into the project.</summary>
+        /// <summary>SHA-256 of the copy, or <see cref="Folder"/>. A copy that does not match is not written into the project.</summary>
         public string? Hash { get; set; }
 
         /// <summary>SHA-256 of the copy of the .meta file.</summary>
@@ -42,9 +47,15 @@ namespace UnityAiBridge.Editor.Journal
 
         /// <summary>The same for the .meta file.</summary>
         public string? AfterMeta { get; set; }
+
+        /// <summary>The command has also written work of somebody else into the file, so what it has left is copied before it is replaced.</summary>
+        public bool KeepOnUndo { get; set; }
     }
 
-    /// <summary>A file that was changed after a command and replaced when the command was undone.</summary>
+    /// <summary>
+    /// A file with work of somebody else that was replaced when a command was undone: it was changed after the command, or the
+    /// command had saved that work together with its own.
+    /// </summary>
     internal sealed class ReplacedFile
     {
         /// <summary>Relative to the project.</summary>
@@ -60,6 +71,8 @@ namespace UnityAiBridge.Editor.Journal
     /// </summary>
     internal sealed class FileBackupService
     {
+        private const int PlaceAttempts = 6;
+        private const int PlaceRetryMs = 50;
         private const string ManifestName = "manifest.json";
         private const string MetaExtension = ".meta";
         private const string AsideExtension = ".current";
@@ -88,6 +101,8 @@ namespace UnityAiBridge.Editor.Journal
                 : StringComparison.OrdinalIgnoreCase;
         }
 
+        private StringComparer Comparer => _comparison == StringComparison.Ordinal ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+
         /// <summary>What the tools of one command use. Nothing is written until a tool reports a file.</summary>
         public IFileJournal For(string requestId)
         {
@@ -101,6 +116,21 @@ namespace UnityAiBridge.Editor.Journal
             lock (_gate)
             {
                 return ReadManifest(requestId);
+            }
+        }
+
+        /// <summary>One of the reported files or folders differs from what it was before the command, or cannot be read.</summary>
+        /// <exception cref="IOException">The list cannot be read.</exception>
+        public bool HasChanged(string requestId)
+        {
+            lock (_gate)
+            {
+                return ReadManifest(requestId).Any(change =>
+                {
+                    var full = FullPath(change.Path);
+                    return TryGetState(full) != (change.Existed ? change.Hash : FileChange.Absent)
+                           || (change.HasMeta && TryGetState(full + MetaExtension) != change.MetaHash);
+                });
             }
         }
 
@@ -152,9 +182,8 @@ namespace UnityAiBridge.Editor.Journal
             var changed = new List<string>();
             var unrecorded = new List<string>();
             var added = new List<string>();
-            var comparer = _comparison == StringComparison.Ordinal ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
-            var seen = new HashSet<string>(comparer);
-            var created = new HashSet<string>(comparer);
+            var seen = new HashSet<string>(Comparer);
+            var created = new HashSet<string>(Comparer);
             lock (_gate)
             {
                 var changes = newestFirst.SelectMany(ReadManifest).ToList();
@@ -248,11 +277,11 @@ namespace UnityAiBridge.Editor.Journal
         /// <summary>
         /// Brings every reported file back to its state before the command, then removes the copies.
         /// A file that cannot be restored stays as it was: nothing is removed from the project for good before its
-        /// replacement is in place. Main thread only. The caller refreshes the AssetDatabase, also after a failure.
+        /// replacement is in place, and a moved file stays in its new place until it is back in the old one. Main thread only. The caller refreshes the AssetDatabase, also after a failure.
         /// </summary>
         /// <param name="replaced">
-        /// When given, what was changed after the command is copied before it is replaced, and the copies are added here,
-        /// also when other files fail. They stay until the journal forgets the command.
+        /// When given, what was changed after the command, or is marked to be kept, is copied before it is replaced, and the copies are
+        /// added here, also when other files fail. They stay until the journal forgets the command.
         /// </param>
         /// <param name="left">
         /// When given, a folder created by the command that holds files of others stays and is added here. Otherwise it is a failure.
@@ -288,11 +317,17 @@ namespace UnityAiBridge.Editor.Journal
                 }
 
                 var released = Release(requestId, changes, failures);
-                // In reverse: a file created in a new folder goes before the folder.
-                for (var i = changes.Count - 1; i >= 0; i--)
+                // What was there comes back first. The rest goes in reverse: a file created in a new folder before the folder.
+                foreach (var i in Enumerable.Range(0, changes.Count).Reverse().OrderBy(i => changes[i].Existed ? 0 : 1))
                 {
                     if (failures.ContainsKey(i))
                     {
+                        continue;
+                    }
+
+                    if (failures.Count > 0 && FindLostOriginal(changes, i, failures) is { } original)
+                    {
+                        failures.Add(i, $"it stays, because it has the content of {original}, which is not restored");
                         continue;
                     }
 
@@ -467,48 +502,126 @@ namespace UnityAiBridge.Editor.Journal
                 "Use a path inside Assets, Packages or ProjectSettings of the project, such as Assets/Scripts/Player.cs.");
         }
 
-        private void Report(string requestId, string path, bool copy)
+        // The list is written once: a folder may hold thousands of files.
+        private void Report(string requestId, string path, IEnumerable<string> paths, bool copy)
         {
-            var relative = Normalize(path);
-            var change = new FileChange { Path = relative };
+            var added = new List<FileChange>();
             lock (_gate)
             {
                 var changes = ReadManifest(requestId);
-                if (changes.Any(c => string.Equals(c.Path, relative, _comparison)))
+                var known = new HashSet<string>(changes.Select(c => c.Path), Comparer);
+                foreach (var relative in paths)
                 {
                     // The first report holds the state before the command, and that is the one to return to.
-                    return;
-                }
-
-                var full = FullPath(relative);
-                if (copy && Directory.Exists(full))
-                {
-                    throw new ToolException(
-                        ToolErrorCodes.InvalidArguments,
-                        $"'{relative}' is a folder. Only files can be backed up.",
-                        "Back up the files of the folder one by one.");
-                }
-
-                var directory = DirectoryOf(requestId);
-                Directory.CreateDirectory(directory);
-                if (copy && File.Exists(full))
-                {
-                    File.Copy(full, CopyPath(requestId, changes.Count, false), true);
-                    change.Hash = HashOf(CopyPath(requestId, changes.Count, false));
-                    change.Existed = true;
-                    if (File.Exists(full + MetaExtension))
+                    if (known.Add(relative))
                     {
-                        File.Copy(full + MetaExtension, CopyPath(requestId, changes.Count, true), true);
-                        change.MetaHash = HashOf(CopyPath(requestId, changes.Count, true));
-                        change.HasMeta = true;
+                        var change = copy ? Copy(requestId, changes.Count, relative) : new FileChange { Path = relative };
+                        changes.Add(change);
+                        added.Add(change);
                     }
                 }
 
-                changes.Add(change);
+                if (added.Count == 0)
+                {
+                    return;
+                }
+
+                Directory.CreateDirectory(DirectoryOf(requestId));
                 WriteManifest(requestId, changes);
             }
 
-            BridgeLog.Trace($"Request {requestId}: file {relative} is {(change.Existed ? "copied before a change" : "noted as new")}.");
+            var existed = added.Count(c => c.Existed);
+            BridgeLog.Trace($"Request {requestId}: {path}: "
+                            + (added.Count == 1
+                                ? $"{(existed == 1 ? "copied before a change" : "noted as new")}."
+                                : $"{existed} files and folders are copied before a change, {added.Count - existed} are noted as new."));
+        }
+
+        private void MarkKept(string requestId, string relative)
+        {
+            lock (_gate)
+            {
+                var changes = ReadManifest(requestId);
+                var change = changes.FirstOrDefault(c => string.Equals(c.Path, relative, _comparison))
+                             ?? throw new InvalidOperationException($"'{relative}' is not reported: call Backup or RegisterCreated first.");
+                change.KeepOnUndo = true;
+                WriteManifest(requestId, changes);
+            }
+        }
+
+        // Needs the lock. Without a file or folder the change says that there was none.
+        private FileChange Copy(string requestId, int index, string relative)
+        {
+            var change = new FileChange { Path = relative };
+            var full = FullPath(relative);
+            var isFolder = Directory.Exists(full);
+            if (!isFolder && !File.Exists(full))
+            {
+                return change;
+            }
+
+            Directory.CreateDirectory(DirectoryOf(requestId));
+            change.Existed = true;
+            change.Hash = isFolder ? FileChange.Folder : CopyFile(full, CopyPath(requestId, index, false));
+            if (File.Exists(full + MetaExtension))
+            {
+                change.MetaHash = CopyFile(full + MetaExtension, CopyPath(requestId, index, true));
+                change.HasMeta = true;
+            }
+
+            return change;
+        }
+
+        private static string CopyFile(string path, string copy)
+        {
+            File.Copy(path, copy, true);
+            return HashOf(copy);
+        }
+
+        private IEnumerable<string> WithContents(string relative)
+        {
+            return Contents(FullPath(relative)).Select(rest => relative + rest);
+        }
+
+        // Nothing, for the path itself, and for a folder what follows its path for everything below it, such as "/Sub/a.txt",
+        // a folder before what is in it. A .meta file goes with its owner.
+        private IEnumerable<string> Contents(string full)
+        {
+            yield return "";
+            if (!Directory.Exists(full))
+            {
+                yield break;
+            }
+
+            var names = Directory.GetFileSystemEntries(full).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal).ToList();
+            var known = new HashSet<string>(names, Comparer);
+            foreach (var name in names)
+            {
+                if (name.EndsWith(MetaExtension, StringComparison.OrdinalIgnoreCase)
+                    && known.Contains(name.Substring(0, name.Length - MetaExtension.Length)))
+                {
+                    continue;
+                }
+
+                foreach (var rest in Contents(Path.Combine(full, name)))
+                {
+                    yield return "/" + name + rest;
+                }
+            }
+        }
+
+        // The file that was there before the command, is not restored and has the same content as this new one: the command
+        // has probably moved it, and the new one may be all that is left of it. Null when there is none.
+        private string? FindLostOriginal(List<FileChange> changes, int index, IDictionary<int, string> failures)
+        {
+            if (changes[index].Existed || !failures.Keys.Any(f => changes[f].Existed && !changes[f].WasFolder))
+            {
+                return null;
+            }
+
+            var state = TryGetState(FullPath(changes[index].Path));
+            return failures.Keys.Where(f => changes[f].Existed && !changes[f].WasFolder && changes[f].Hash == state)
+                .Select(f => changes[f].Path).FirstOrDefault();
         }
 
         // Needs the lock. Why the file cannot be restored from its copies; null when it can.
@@ -521,7 +634,7 @@ namespace UnityAiBridge.Editor.Journal
 
             try
             {
-                return Check(false, change.Hash) ?? (change.HasMeta ? Check(true, change.MetaHash) : null);
+                return (change.WasFolder ? null : Check(false, change.Hash)) ?? (change.HasMeta ? Check(true, change.MetaHash) : null);
             }
             catch (Exception e)
             {
@@ -538,11 +651,11 @@ namespace UnityAiBridge.Editor.Journal
             }
         }
 
-        // Needs the lock. Copies what was written into the file after the command and is about to be lost.
+        // Needs the lock. Copies the work of others in the file that is about to be lost.
         private List<ReplacedFile> KeepLaterChanges(string requestId, int index, FileChange change)
         {
             var kept = new List<ReplacedFile>();
-            Keep(false, change.After, change.Existed ? change.Hash : FileChange.Absent);
+            Keep(false, change.KeepOnUndo ? null : change.After, change.Existed ? change.Hash : FileChange.Absent);
             // A .meta file that the command has not left behind was made by Unity. One without a copy is not replaced.
             if (change.AfterMeta != FileChange.Absent && (change.HasMeta || !change.Existed))
             {
@@ -704,13 +817,27 @@ namespace UnityAiBridge.Editor.Journal
             try
             {
                 File.Copy(copy, staged);
-                if (File.Exists(target))
+                for (var attempt = 1; ; attempt++)
                 {
-                    File.Replace(staged, target, null);
-                }
-                else
-                {
-                    File.Move(staged, target);
+                    try
+                    {
+                        if (File.Exists(target))
+                        {
+                            File.Replace(staged, target, null);
+                        }
+                        else
+                        {
+                            File.Move(staged, target);
+                        }
+
+                        return;
+                    }
+                    catch (IOException e) when (attempt < PlaceAttempts && File.Exists(staged))
+                    {
+                        // A virus scanner or an indexer reads what has just been written, and lets go of it soon.
+                        BridgeLog.Trace($"{target} is in use and is replaced later, attempt {attempt}: {e.Message}");
+                        Thread.Sleep(PlaceRetryMs);
+                    }
                 }
             }
             finally
@@ -760,7 +887,15 @@ namespace UnityAiBridge.Editor.Journal
             var full = FullPath(change.Path);
             if (change.Existed)
             {
-                Place(CopyPath(requestId, index, false), full);
+                if (change.WasFolder)
+                {
+                    Directory.CreateDirectory(full);
+                }
+                else
+                {
+                    Place(CopyPath(requestId, index, false), full);
+                }
+
                 if (change.HasMeta)
                 {
                     Place(CopyPath(requestId, index, true), full + MetaExtension);
@@ -936,12 +1071,25 @@ namespace UnityAiBridge.Editor.Journal
 
             public void Backup(string path)
             {
-                _owner.Report(_requestId, path, true);
+                var relative = _owner.Normalize(path);
+                _owner.Report(_requestId, relative, _owner.WithContents(relative), true);
             }
 
             public void RegisterCreated(string path)
             {
-                _owner.Report(_requestId, path, false);
+                var relative = _owner.Normalize(path);
+                _owner.Report(_requestId, relative, new[] { relative }, false);
+            }
+
+            public void RegisterCopy(string source, string destination)
+            {
+                var to = _owner.Normalize(destination);
+                _owner.Report(_requestId, to, _owner.Contents(Path.Combine(_owner._projectRoot, source)).Select(rest => to + rest), false);
+            }
+
+            public void KeepOnUndo(string path)
+            {
+                _owner.MarkKept(_requestId, _owner.Normalize(path));
             }
         }
     }

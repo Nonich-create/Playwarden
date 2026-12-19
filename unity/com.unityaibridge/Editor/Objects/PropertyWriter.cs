@@ -471,7 +471,7 @@ namespace UnityAiBridge.Editor.Objects
 
             try
             {
-                return _objects.Resolve<Object>((string)reference!);
+                return PrefabScope.Localize(p.serializedObject.targetObject, _objects.Resolve<Object>((string)reference!));
             }
             catch (ToolException e)
             {

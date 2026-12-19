@@ -77,12 +77,12 @@ Claude правит файлы проекта в обход Unity и может 
 - Create: `unity/com.unityaibridge/Tools/SceneManagementTools.cs`
 - Modify: `unity/com.unityaibridge/Tools/GameObjectTools.cs`
 
-- [ ] добавить инструменты сцен на `EditorSceneManager`; `discard` закрывает без сохранения
-- [ ] сцена без пути при `save` возвращает `SCENE_DIRTY` с подсказкой вызвать `save_scene`
-- [ ] закрытие последней сцены и смену сцен в Play Mode отклонять с понятной ошибкой
-- [ ] добавить `duplicate_game_objects`, `update_game_objects`, `set_selection` с одной группой отмены
-- [ ] write tests: три режима `unsaved`, они же для сцены без пути, две сцены, последняя сцена, копия с потомками, одна несуществующая цель в списке
-- [ ] run tests - must pass before task 2
+- [x] добавить инструменты сцен на `EditorSceneManager`; `discard` закрывает без сохранения
+- [x] сцена без пути при `save` возвращает `SCENE_DIRTY` с подсказкой вызвать `save_scene`
+- [x] закрытие последней сцены и смену сцен в Play Mode отклонять с понятной ошибкой
+- [x] добавить `duplicate_game_objects`, `update_game_objects`, `set_selection` с одной группой отмены
+- [x] write tests: три режима `unsaved`, они же для сцены без пути, две сцены, последняя сцена, копия с потомками, одна несуществующая цель в списке
+- [x] run tests - must pass before task 2
 
 ### Task 2: Поиск и чтение ассетов
 
@@ -94,13 +94,13 @@ Claude правит файлы проекта в обход Unity и может 
 - Create: `unity/com.unityaibridge/Tools/Assets/ReferenceIndex.cs`
 - Create: `unity/com.unityaibridge/Tools/AssetQueryTools.cs`
 
-- [ ] `find_assets` принимает синтаксис фильтра `AssetDatabase.FindAssets` и отдаёт путь, GUID, тип, размер
-- [ ] `get_asset` показывает свойства, вложенные ассеты и настройки импорта
-- [ ] `ReferenceIndex` строит обратные ссылки порциями с прогрессом и сбрасывается через `AssetPostprocessor`
-- [ ] учитывать ссылки открытых несохранённых сцен и `ProjectSettings/*.asset`
-- [ ] `find_unused_assets` отдаёт ассеты вне зависимостей сцен сборки, `Resources`, `StreamingAssets` и `ProjectSettings`; скрипты не выводит
-- [ ] write tests: поиск по типу, вложенный спрайт, циклическая зависимость, отмена обхода, сброс кэша, материал сцены сборки не считается лишним
-- [ ] run tests - must pass before task 3
+- [x] `find_assets` принимает синтаксис фильтра `AssetDatabase.FindAssets` и отдаёт путь, GUID, тип, размер
+- [x] `get_asset` показывает свойства, вложенные ассеты и настройки импорта
+- [x] `ReferenceIndex` строит обратные ссылки порциями с прогрессом и сбрасывается через `AssetPostprocessor`
+- [x] учитывать ссылки открытых несохранённых сцен и `ProjectSettings/*.asset`
+- [x] `find_unused_assets` отдаёт ассеты вне зависимостей сцен сборки, `Resources`, `StreamingAssets` и `ProjectSettings`; скрипты не выводит
+- [x] write tests: поиск по типу, вложенный спрайт, циклическая зависимость, отмена обхода, сброс кэша, материал сцены сборки не считается лишним
+- [x] run tests - must pass before task 3
 
 ### Task 3: Изменение ассетов
 
@@ -112,15 +112,15 @@ Claude правит файлы проекта в обход Unity и может 
 - Create: `unity/com.unityaibridge/Tools/AssetEditTools.cs`
 - Modify: `unity/com.unityaibridge/Editor/Journal/FileBackupService.cs` — папки
 
-- [ ] перед изменением вызвать `ctx.Files.Backup`, для папки — на всё содержимое; новые пути передать в `RegisterCreated`
-- [ ] для `.cs`, `.dll`, `.asmdef`, `.asmref`, `.rsp` требовать уровень `ScriptWrite`
-- [ ] `delete_assets` проверяет обратные ссылки всего списка до удаления первого ассета
-- [ ] `import_asset` копирует внешний файл только внутрь `Assets`, при совпадении имени возвращает `ASSET_EXISTS`
-- [ ] `set_import_settings` пишет свойства импортёра и вызывает `SaveAndReimport` один раз
-- [ ] после импорта читать `AssetImporter.GetImportLog` и возвращать ошибки как `TOOL_FAILED`
-- [ ] `create_asset` создаёт `ScriptableObject`, `Material`, `PhysicsMaterial`, остальные типы отклоняет; копирование, перемещение и папки добавить там же
-- [ ] write tests: GUID после перемещения и отмены, папка, занятый путь, `ASSET_IN_USE` из несохранённой сцены, импорт `.cs` без `ScriptWrite`, повреждённый файл
-- [ ] run tests - must pass before task 4
+- [x] перед изменением вызвать `ctx.Files.Backup`, для папки — на всё содержимое; новые пути передать в `RegisterCreated`
+- [x] для `.cs`, `.dll`, `.asmdef`, `.asmref`, `.rsp` требовать уровень `ScriptWrite`
+- [x] `delete_assets` проверяет обратные ссылки всего списка до удаления первого ассета
+- [x] `import_asset` копирует внешний файл только внутрь `Assets`, при совпадении имени возвращает `ASSET_EXISTS`
+- [x] `set_import_settings` пишет свойства импортёра и вызывает `SaveAndReimport` один раз
+- [x] после импорта читать `AssetImporter.GetImportLog` и возвращать ошибки как `TOOL_FAILED`
+- [x] `create_asset` создаёт `ScriptableObject`, `Material`, `PhysicsMaterial`, остальные типы отклоняет; копирование, перемещение и папки добавить там же
+- [x] write tests: GUID после перемещения и отмены, папка, занятый путь, `ASSET_IN_USE` из несохранённой сцены, импорт `.cs` без `ScriptWrite`, повреждённый файл
+- [x] run tests - must pass before task 4
 
 ### Task 4: Префабы
 
@@ -133,14 +133,14 @@ Claude правит файлы проекта в обход Unity и может 
 - Create: `unity/com.unityaibridge/Editor/Objects/PrefabScope.cs`
 - Modify: `unity/com.unityaibridge/Editor/Objects/ObjectResolver.cs`
 
-- [ ] `PrefabScope` загружает содержимое, проверяет `success` у `SaveAsPrefabAsset` и всегда выгружает
-- [ ] перед записью `PrefabScope` требует `AssetWrite`, делает `Backup` и отказывает в Play Mode или при несохранённых правках в Prefab Mode
-- [ ] добавить создание префаба и варианта, создание экземпляра, распаковку
-- [ ] `ObjectResolver` разбирает ссылку с `#`, и существующие инструменты объектов и компонентов работают внутри префаба
-- [ ] `get_prefab_overrides` перечисляет свойства, добавленные и удалённые компоненты и объекты с `overrideId`
-- [ ] применение при вложенности без `targetAsset` отклонять с `INVALID_ARGUMENTS`; модельный и неизменяемый префаб отклоняется с `PREFAB_IMMUTABLE`
-- [ ] write tests: вариант, вложенный префаб, одно переопределение из трёх, исключение посреди правки, компонент по возвращённому `id`, `AssetWrite` выключен, потерянный скрипт, отмена
-- [ ] run tests - must pass before task 5
+- [x] `PrefabScope` загружает содержимое, проверяет `success` у `SaveAsPrefabAsset` и всегда выгружает
+- [x] перед записью `PrefabScope` требует `AssetWrite`, делает `Backup` и отказывает в Play Mode или при несохранённых правках в Prefab Mode
+- [x] добавить создание префаба и варианта, создание экземпляра, распаковку
+- [x] `ObjectResolver` разбирает ссылку с `#`, и существующие инструменты объектов и компонентов работают внутри префаба
+- [x] `get_prefab_overrides` перечисляет свойства, добавленные и удалённые компоненты и объекты с `overrideId`
+- [x] применение при вложенности без `targetAsset` отклонять с `INVALID_ARGUMENTS`; модельный и неизменяемый префаб отклоняется с `PREFAB_IMMUTABLE`
+- [x] write tests: вариант, вложенный префаб, одно переопределение из трёх, исключение посреди правки, компонент по возвращённому `id`, `AssetWrite` выключен, потерянный скрипт, отмена
+- [x] run tests - must pass before task 5
 
 ### Task 5: Скрипты, типы и меню
 
@@ -151,13 +151,13 @@ Claude правит файлы проекта в обход Unity и может 
 **Files:**
 - Create: `unity/com.unityaibridge/Tools/ScriptTools.cs`, `TypeTools.cs`, `MenuTools.cs`
 
-- [ ] `create_script` и `edit_script` пишут файл внутри `Assets` или локального пакета; ответ напоминает вызвать `recompile`
-- [ ] перед записью делать `Backup`; занятый путь у `create_script` — `ASSET_EXISTS`, ненайденная или неоднозначная замена — `INVALID_ARGUMENTS`
-- [ ] `attach_script` компилирует при необходимости и вешает компонент после перезагрузки через `CompleteWhen`
-- [ ] `find_types` и `get_type_info` отдают публичные члены, сериализуемые поля и путь к исходнику
-- [ ] `execute_menu_item` запрещает `File/Exit` и `File/New Project`; `list_menu_items` без внутреннего метода возвращает `TOOL_FAILED`
-- [ ] write tests: две замены в файле, неоднозначная замена, скрипт с ошибкой, имя класса не совпадает с файлом, отмена `attach_script` после перезагрузки
-- [ ] run tests - must pass before task 6
+- [x] `create_script` и `edit_script` пишут файл внутри `Assets` или локального пакета; ответ напоминает вызвать `recompile`
+- [x] перед записью делать `Backup`; занятый путь у `create_script` — `ASSET_EXISTS`, ненайденная или неоднозначная замена — `INVALID_ARGUMENTS`
+- [x] `attach_script` компилирует при необходимости и вешает компонент после перезагрузки через `CompleteWhen`
+- [x] `find_types` и `get_type_info` отдают публичные члены, сериализуемые поля и путь к исходнику
+- [x] `execute_menu_item` запрещает `File/Exit` и `File/New Project`; `list_menu_items` без внутреннего метода возвращает `TOOL_FAILED`
+- [x] write tests: две замены в файле, неоднозначная замена, скрипт с ошибкой, имя класса не совпадает с файлом, отмена `attach_script` после перезагрузки
+- [x] run tests - must pass before task 6
 
 ### Task 6: Verify success criteria
 
@@ -165,9 +165,9 @@ Claude правит файлы проекта в обход Unity и может 
 
 **Model:** sonnet/medium — запускает проверки и исправляет то, что они покажут
 
-- [ ] run full test suite: `dotnet test UnityAiBridge.sln` и `tools/test-unity.ps1` для EditMode
-- [ ] run linter: `dotnet format UnityAiBridge.sln --verify-no-changes`
-- [ ] check every statement in `## Success criteria` holds
+- [x] run full test suite: `dotnet test UnityAiBridge.sln` и `tools/test-unity.ps1` для EditMode (156/156, EditMode 791/791)
+- [x] run linter: `dotnet format UnityAiBridge.sln --verify-no-changes`
+- [x] check every statement in `## Success criteria` holds (тесты: `AssetEditToolsTests.Moved_asset_keeps_its_guid_and_the_references_and_goes_back`; `AssetEditToolsTests.Asset_used_by_an_unsaved_scene_is_not_deleted` и `SuccessCriteriaTests.Undone_delete_of_a_material_brings_back_the_guid_and_the_references_of_a_saved_scene`; `SuccessCriteriaTests.Property_changed_inside_a_prefab_is_seen_by_all_instances_and_no_scene_becomes_dirty`; `ScriptCompilationTests.Script_is_attached_after_the_reload_that_follows_its_compilation_and_undo_removes_it` (create_script + attach_script, два вызова вместо трёх); `SuccessCriteriaTests.Open_scene_with_unsaved_changes_ends_in_each_mode_without_waiting_for_anybody`)
 
 ### Task 7: Update documentation
 
@@ -178,5 +178,5 @@ Claude правит файлы проекта в обход Unity и может 
 **Files:**
 - Modify: `README.md`, `CHANGELOG.md`, `ROADMAP.md`, `docs/custom-tools.md`
 
-- [ ] добавить новые инструменты в каталог `README.md` с уровнем доступа и примером
-- [ ] добавить ссылку на содержимое префаба в `docs/custom-tools.md`
+- [x] добавить новые инструменты в каталог `README.md` с уровнем доступа и примером
+- [x] добавить ссылку на содержимое префаба в `docs/custom-tools.md`

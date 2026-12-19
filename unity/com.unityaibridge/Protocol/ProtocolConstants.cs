@@ -49,6 +49,10 @@ namespace UnityAiBridge.Protocol
         public const string ProtocolMismatch = "PROTOCOL_MISMATCH";
         public const string InputBackendUnsupported = "INPUT_BACKEND_UNSUPPORTED";
         public const string UiBlocked = "UI_BLOCKED";
+        public const string SceneDirty = "SCENE_DIRTY";
+        public const string AssetInUse = "ASSET_IN_USE";
+        public const string AssetExists = "ASSET_EXISTS";
+        public const string PrefabImmutable = "PREFAB_IMMUTABLE";
     }
 
     public enum EditorState

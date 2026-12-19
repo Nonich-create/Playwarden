@@ -50,19 +50,6 @@ namespace UnityAiBridge.Tools
         public ComponentInfo Removed { get; set; } = new ComponentInfo();
     }
 
-    public sealed class PropertyChange
-    {
-        public string? Type { get; set; }
-
-        public JToken? Before { get; set; }
-
-        /// <summary>Read back from the component, which may have corrected the value.</summary>
-        public JToken? After { get; set; }
-
-        /// <summary>The paths of what is left out of the values, with the reasons.</summary>
-        public JToken? Truncated { get; set; }
-    }
-
     public sealed class PropertyChanges
     {
         public string Id { get; set; } = "";
@@ -80,7 +67,8 @@ namespace UnityAiBridge.Tools
         private const int MaxDepth = 10;
         private const int ChangeDepth = 2;
 
-        private const string TargetText = "Id of the component; or id or path of its object, together with 'component'.";
+        private const string TargetText =
+            "Id of the component; or id or path of its object, also inside of a prefab file (Assets/Enemy.prefab#/Enemy/Weapon), together with 'component'.";
         private const string ComponentText = "Class of the component, such as Rigidbody. Needed when 'target' is an object.";
 
         [BridgeTool(
@@ -89,7 +77,7 @@ namespace UnityAiBridge.Tools
             Category = Category, Access = AccessLevel.ReadOnly)]
         public static ComponentList GetComponents(
             ToolContext context,
-            [ToolParam("Id, scene path, or asset path of a prefab.")] string target,
+            [ToolParam("Id, scene path, asset path of a prefab, or a place inside of it: Assets/Enemy.prefab#/Enemy/Weapon.")] string target,
             [ToolParam("The most components to return, up to 500.")] int limit = Paging.DefaultLimit,
             [ToolParam("The nextCursor of the previous answer, to get the next part.")] string? cursor = null)
         {
@@ -112,13 +100,16 @@ namespace UnityAiBridge.Tools
             Category = Category)]
         public static AddedComponent AddComponent(
             ToolContext context,
-            [ToolParam("Id or scene path of the object.")] string target,
+            [ToolParam("Id or scene path of the object, or its place inside of a prefab file: Assets/Enemy.prefab#/Enemy/Weapon.")] string target,
             [ToolParam("Short or full class name, such as BoxCollider or MyGame.Health.")] string type)
         {
-            var go = context.Objects.Resolve<GameObject>(target);
-            SceneAccess.RequireSceneObject(go, target);
-            var componentType = ComponentAccess.TypeToAdd(context, type);
+            var go = SceneAccess.Editable(context, context.Objects.Resolve<GameObject>(target), target);
+            return AddTo(context, go, ComponentAccess.TypeToAdd(context, type));
+        }
 
+        /// <summary>Adds a component of a class to an object that can be changed, and tells what came with it.</summary>
+        internal static AddedComponent AddTo(ToolContext context, GameObject go, Type componentType)
+        {
             var before = new HashSet<Component>(go.GetComponents<Component>().Where(c => c != null));
             var added = ComponentAccess.Add(context, go, componentType);
             var others = go.GetComponents<Component>().Where(c => c != null && c != added && !before.Contains(c)).ToList();
@@ -141,9 +132,8 @@ namespace UnityAiBridge.Tools
             [ToolParam(TargetText)] string target,
             [ToolParam(ComponentText)] string? component = null)
         {
-            var found = ComponentAccess.Find(context, target, component);
+            var found = SceneAccess.Editable(context, ComponentAccess.Find(context, target, component), target);
             var go = found.gameObject;
-            SceneAccess.RequireSceneObject(go, target);
             var result = new RemovedComponent { GameObject = RefOf(context, go), Removed = InfoOf(context, found) };
             ComponentAccess.Remove(context, found);
             SceneAccess.MarkDirty(go);
@@ -188,67 +178,24 @@ namespace UnityAiBridge.Tools
             [ToolParam("The new values by path, such as {\"m_Mass\": 2, \"items[0].name\": \"Sword\"}.")] Dictionary<string, JToken?> properties,
             [ToolParam(ComponentText)] string? component = null)
         {
-            if (properties.Count == 0)
-            {
-                throw new ToolException(ToolErrorCodes.InvalidArguments, "'properties' is empty.", "Give at least one path with its value.");
-            }
+            var found = SceneAccess.Editable(context, ComponentAccess.Find(context, target, component), target);
 
-            var found = ComponentAccess.Find(context, target, component);
-            SceneAccess.RequireSceneObject(found.gameObject, target);
-
-            // Reading finds the wrong paths, all of them at once, before anything is written.
-            var before = new Dictionary<string, JObject>();
-            var problems = new List<ToolException>();
-            foreach (var path in properties.Keys)
-            {
-                try
-                {
-                    before[path] = path.Trim().Length > 0
-                        ? context.Properties.Read(found, path, ChangeDepth)
-                        : throw new ToolException(ToolErrorCodes.InvalidArguments, "A path in 'properties' is empty.");
-                }
-                catch (ToolException e)
-                {
-                    problems.Add(e);
-                }
-            }
-
-            if (problems.Count > 0)
-            {
-                var hint = string.Join(" ", problems.Select(p => p.Hint).Where(h => h != null).Distinct());
-                throw new ToolException(
-                    ToolErrorCodes.InvalidArguments,
-                    string.Join(" ", problems.Select(p => p.Message)) + " Nothing was changed.",
-                    hint.Length > 0 ? hint : null);
-            }
-
-            context.Properties.Write(found, "", new JObject(properties.Select(p => new JProperty(p.Key, p.Value ?? JValue.CreateNull()))));
-
+            var before = PropertyWrites.Read(context, found, properties, "properties");
+            PropertyWrites.Write(context, found, properties);
             return new PropertyChanges
             {
                 Id = context.Objects.GetId(found),
                 Component = found.GetType().FullName ?? found.GetType().Name,
-                Changes = properties.Keys.ToDictionary(path => path, path => ChangeOf(before[path], context.Properties.Read(found, path, ChangeDepth)))
+                Changes = PropertyWrites.Compare(context, found, before)
             };
         }
 
-        private static PropertyChange ChangeOf(JObject before, JObject after)
-        {
-            return new PropertyChange
-            {
-                Type = (string?)after["type"],
-                Before = before["value"],
-                After = after["value"],
-                Truncated = after["truncated"] ?? before["truncated"]
-            };
-        }
-
-        private static ObjectRef RefOf(ToolContext context, GameObject go)
+        internal static ObjectRef RefOf(ToolContext context, GameObject go)
         {
             return new ObjectRef { Id = context.Objects.GetId(go), Name = go.name };
         }
 
-        private static ComponentInfo InfoOf(ToolContext context, Component? component)
+        internal static ComponentInfo InfoOf(ToolContext context, Component? component)
         {
             if (component == null)
             {

@@ -74,7 +74,15 @@ throw new ToolException(ToolErrorCodes.InvalidArguments, "'radius' must be posit
 | `Properties` (`IPropertyAccessor`) | `Read(target, path, depth)`, `Write(target, path, value)` по сериализованным полям |
 | `Members` (`IMemberAccessor`) | `Read(target, path)` и `Write(target, path, value)` по полям и свойствам живого объекта, в том числе закрытым и несериализуемым: `inventory.items[0].count`. Сбой геттера возвращается как значение, запись в ассет отклоняется. Для инструментов Play Mode |
 | `Types` (`ITypeResolver`) | `Resolve(name, baseType)`: тип по короткому или полному имени |
-| `Files` (`IFileJournal`) | `Backup(path)` до изменения или удаления файла, `RegisterCreated(path)` для нового |
+| `Files` (`IFileJournal`) | `Backup(path)` до изменения, перемещения или удаления файла либо папки целиком, `RegisterCreated(path)` для нового, `RegisterCopy(source, destination)` до копирования или перемещения, `KeepOnUndo(path)` после них, если в файл попадёт и чужая работа: при отмене она останется копией |
+| `Demand(AccessLevel)` | уровень доступа, который нужен только при некоторых аргументах (например `ScriptWrite` для `.cs`); вызывайте до первого изменения. Отказ `ACCESS_DENIED` называет переключатель. Уровень пишется в журнал, отмена его тоже требует |
+| `Prefabs` (`IPrefabEditor`) | `Edit(target)`: вызывайте для каждого объекта или компонента перед изменением, если инструмент должен работать и в префабе. Возвращает объект, который нужно менять; для сцены — тот же. Файл сохраняется, когда инструмент успешен, и отбрасывается при ошибке. Работает и внутри `CompleteWhen`. `Check(path)` — те же проверки файла без копии и загрузки: для инструмента, который сначала ждёт |
+
+Ссылка на содержимое префаба: `Assets/E.prefab#/E/Weapon[1]#Type[n]`. `context.Objects.Resolve<T>` принимает её, как любую другую.
+Объект внутри префаба меняйте через `context.Prefabs.Edit`, а не напрямую. Ассет префаба открыт только для чтения.
+
+Одна команда меняет либо сцену, либо префабы, не то и другое. Шаг Undo команды, менявшей префаб, отбрасывается: файлы
+возвращаются из копий. Префаб с отсутствующим скриптом Unity не сохранит; ошибка называет объекты.
 
 Пути вне `Assets`, `Packages` и `ProjectSettings` отклоняются (`INVALID_ARGUMENTS`). Всё, что инструмент меняет через Undo API
 (`Undo.RecordObject`, `Undo.RegisterCreatedObjectUndo`, `Undo.DestroyObjectImmediate`), `undo_operation` вернёт.

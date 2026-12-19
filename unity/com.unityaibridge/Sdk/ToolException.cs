@@ -33,5 +33,9 @@ namespace UnityAiBridge.Sdk
         public const string ToolFailed = "TOOL_FAILED";
         public const string InputBackendUnsupported = "INPUT_BACKEND_UNSUPPORTED";
         public const string UiBlocked = "UI_BLOCKED";
+        public const string SceneDirty = "SCENE_DIRTY";
+        public const string AssetInUse = "ASSET_IN_USE";
+        public const string AssetExists = "ASSET_EXISTS";
+        public const string PrefabImmutable = "PREFAB_IMMUTABLE";
     }
 }

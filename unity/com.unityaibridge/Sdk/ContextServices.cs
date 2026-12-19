@@ -10,8 +10,12 @@ namespace UnityAiBridge.Sdk
     public interface IObjectResolver
     {
         /// <param name="reference">
-        /// An id from an earlier result, a scene path such as <c>/Root/Child[1]</c>, an asset path or a GlobalObjectId.
+        /// An id from an earlier result, a scene path such as <c>/Root/Child[1]</c>, an asset path, a place inside of a prefab
+        /// such as <c>Assets/Enemy.prefab#/Enemy/Weapon</c>, or a GlobalObjectId.
         /// </param>
+        /// <returns>
+        /// For a place inside of a prefab the object of the file. Never change it: <see cref="IPrefabEditor.Edit{T}"/> gives the one to change.
+        /// </returns>
         /// <exception cref="ToolException">Nothing or more than one object matches.</exception>
         T Resolve<T>(string reference)
             where T : Object;
@@ -90,6 +94,63 @@ namespace UnityAiBridge.Sdk
         public string? Truncated { get; }
     }
 
+    /// <summary>
+    /// Changes prefab files without opening them for the user. References to objects inside of a prefab lead to the objects of the
+    /// file, which are only for reading.
+    /// </summary>
+    /// <remarks>
+    /// Change either a scene or prefabs in one call: the Undo step of a call that has changed the contents of a prefab is dropped,
+    /// because its files come back from their copies.
+    /// </remarks>
+    public interface IPrefabEditor
+    {
+        /// <summary>
+        /// Call for every object before it is changed, when the tool should also work inside of prefabs. The contents of the file are
+        /// loaded once for the whole call, saved when the tool has succeeded, and dropped when it has failed.
+        /// </summary>
+        /// <param name="target">A game object or a component.</param>
+        /// <returns>For an object inside of a prefab file its counterpart in the loaded contents; anything else as it is.</returns>
+        /// <exception cref="ToolException">The prefab cannot be changed, or the user does not allow it. Nothing was changed.</exception>
+        T Edit<T>(T target)
+            where T : Object;
+
+        /// <summary>
+        /// For a tool that writes the prefab file by itself, such as with <c>PrefabUtility.ApplyPropertyOverride</c>: checks that this is
+        /// possible and allowed, and keeps a copy for the undo. Call it before the first change. <see cref="Edit{T}"/> does it too.
+        /// </summary>
+        /// <param name="path">The path of the prefab file.</param>
+        /// <exception cref="ToolException">The prefab cannot be changed, or the user does not allow it. Nothing was changed.</exception>
+        void Prepare(string path);
+
+        /// <summary>
+        /// The checks of <see cref="Prepare"/> alone, for a tool that has to wait before it changes the prefab. Nothing is saved or copied:
+        /// call <see cref="Edit{T}"/> or <see cref="Prepare"/> after the wait, because the user may change the file meanwhile.
+        /// </summary>
+        /// <param name="path">The path of the prefab file.</param>
+        /// <exception cref="ToolException">The prefab cannot be changed, or the user does not allow it.</exception>
+        void Check(string path);
+    }
+
+    /// <summary>For a context without a command behind it: there is nobody to save the contents.</summary>
+    internal sealed class NoPrefabEditor : IPrefabEditor
+    {
+        public T Edit<T>(T target)
+            where T : Object
+        {
+            return target;
+        }
+
+        public void Prepare(string path)
+        {
+            throw new InvalidOperationException("Prefab files can be changed only by a command.");
+        }
+
+        public void Check(string path)
+        {
+            Prepare(path);
+        }
+    }
+
     public interface ITypeResolver
     {
         /// <param name="name">Short or full type name.</param>
@@ -103,10 +164,24 @@ namespace UnityAiBridge.Sdk
     /// </summary>
     public interface IFileJournal
     {
-        /// <summary>Call before changing or deleting a file.</summary>
+        /// <summary>Call before changing, moving or deleting a file, or a folder with everything in it.</summary>
         void Backup(string path);
 
-        /// <summary>Call for a file that the tool has created.</summary>
+        /// <summary>Call for a file or folder that the tool creates. Files in a new folder have to be reported too.</summary>
         void RegisterCreated(string path);
+
+        /// <summary>
+        /// Call before copying or moving a file or a folder: notes the destination, and everything that it will hold, as created.
+        /// A move needs <see cref="Backup"/> of the source as well.
+        /// </summary>
+        /// <param name="source">What is copied; it may be outside of the project.</param>
+        /// <param name="destination">The new path.</param>
+        void RegisterCopy(string source, string destination);
+
+        /// <summary>
+        /// Call for a file that is already reported when the tool also writes into it what it has not made itself, such as the unsaved
+        /// work of the user in a scene. An undo then keeps a copy of the file before it replaces or deletes it, and names the copy.
+        /// </summary>
+        void KeepOnUndo(string path);
     }
 }

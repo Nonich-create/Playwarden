@@ -127,6 +127,9 @@ namespace UnityAiBridge.Tools
                 return ToolResult.Ok(status);
             }
 
+            // Unity leaves Prefab Mode when the game starts, if a component of the prefab runs in the editor too.
+            PrefabMode.RequireSaved("the start of the game may close it");
+
             // Without focus the editor does not notice changed files, and the game would run with the old code.
             AssetDatabase.Refresh();
             if (EditorApplication.isCompiling)

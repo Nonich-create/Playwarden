@@ -315,6 +315,8 @@ namespace UnityAiBridge.Editor.Dispatching
                 BridgeLog.Trace($"Request {interrupted.RequestId} ('{interrupted.ToolName}') is interrupted: {Describe(state)}.");
                 // Background work that goes on would hold the domain.
                 CancelExecution(interrupted);
+                // Half of the work is not saved. Unloaded contents do not stay behind in the next domain.
+                interrupted.Prefabs?.Dispose();
                 // Its tool will not write any more, and after the reload the user may have written.
                 _files.RecordOutcome(interrupted.RequestId);
             }
@@ -491,10 +493,27 @@ namespace UnityAiBridge.Editor.Dispatching
 
         private ToolContext CreateContext(Command command)
         {
+            var files = _files.For(command.RequestId);
+            command.Prefabs = new PrefabScope(command.RequestId, files, level => Demand(command, level));
             return new ToolContext(
-                command.RequestId, _objects, _properties, _types, _files.For(command.RequestId),
+                command.RequestId, _objects, _properties, _types, files,
                 (value, text) => ReportProgress(command, value, text),
-                command.Cancellation.Token, _members);
+                command.Cancellation.Token,
+                level => Demand(command, level),
+                command.Prefabs,
+                _members);
+        }
+
+        private void Demand(Command command, AccessLevel level)
+        {
+            if (command.Access == AccessLevel.ReadOnly && level != AccessLevel.ReadOnly)
+            {
+                // Its changes would not be reverted after a failure, and the agent was told that there are none.
+                throw new InvalidOperationException($"Tool '{command.ToolName}' is declared ReadOnly and cannot demand the access level '{level}'.");
+            }
+
+            _invoker.Demand(command.ToolName, level);
+            _journal.AddDemanded(command.RequestId, level);
         }
 
         // The tool has returned.
@@ -505,6 +524,8 @@ namespace UnityAiBridge.Editor.Dispatching
             try
             {
                 result = command.Execution!.GetAwaiter().GetResult();
+                command.Prefabs!.Save();
+                command.Prefabs.Dispose();
             }
             catch (Exception e)
             {
@@ -532,6 +553,8 @@ namespace UnityAiBridge.Editor.Dispatching
                 message = ResultMessages.Failure(
                     command.RequestId, command.ToolName, command.PlayMode, error!, command.Cancellation.Token);
                 rolledBack = Revert(command, message.Error!, out filesRestored);
+                // After the rollback, which works on the contents too.
+                command.Prefabs!.Dispose();
             }
             else
             {
@@ -970,6 +993,9 @@ namespace UnityAiBridge.Editor.Dispatching
 
             /// <summary>The Undo group of the call; null for a tool that records nothing for Undo.</summary>
             public UndoScope? Scope { get; set; }
+
+            /// <summary>The prefab files that the running tool, or the present attempt to finish its operation, changes.</summary>
+            public PrefabScope? Prefabs { get; set; }
 
             /// <summary>Set when the tool has returned and its operation goes on.</summary>
             public PendingOperation? Pending { get; set; }

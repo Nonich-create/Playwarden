@@ -80,6 +80,7 @@ namespace UnityAiBridge.Tools
         /// <summary>Null when no path leads to the object, because it or a parent has '/' in the name.</summary>
         public string? Path { get; set; }
 
+        /// <summary>Empty for an object inside of a prefab file.</summary>
         public string Scene { get; set; } = "";
 
         public bool Active { get; set; }
@@ -236,9 +237,9 @@ namespace UnityAiBridge.Tools
                     Id = context.Objects.GetId(go),
                     Name = go.name,
                     Path = ScenePaths.Of(go.transform),
-                    Scene = SceneAccess.NameOf(go.scene),
+                    Scene = go.scene.IsValid() ? SceneAccess.NameOf(go.scene) : "",
                     Active = go.activeSelf,
-                    ActiveInHierarchy = go.activeInHierarchy,
+                    ActiveInHierarchy = SceneAccess.IsActive(go),
                     Tag = go.tag,
                     Layer = NamedValues.LayerName(go.layer),
                     Components = go.GetComponents<Component>()
@@ -249,7 +250,8 @@ namespace UnityAiBridge.Tools
 
         [BridgeTool(
             "save_scene",
-            "Saves an open scene to its file. A scene that has never been saved needs 'path'. Not available in Play Mode.",
+            "Saves an open scene to its file, with everything that is unsaved in it, also the work of the user. A scene that has never been saved needs 'path'. "
+            + "undo_operation brings the old file back and keeps a copy of the replaced one. Not available in Play Mode.",
             Category = Category, Access = AccessLevel.AssetWrite, Modes = ToolModes.Edit)]
         public static SaveSceneResult SaveScene(
             ToolContext context,
@@ -273,7 +275,9 @@ namespace UnityAiBridge.Tools
                 throw new ToolException(ToolErrorCodes.InvalidArguments, $"'{destination}' is not a scene file.", "A scene path ends with .unity.");
             }
 
-            var full = Path.Combine(Path.GetDirectoryName(Application.dataPath)!, destination);
+            AssetPaths.RequireInProject(destination, destination);
+            AssetPaths.RequireWritable(destination);
+            var full = AssetPaths.FullPath(destination);
             var existed = File.Exists(full);
             // These also refuse a path outside of Assets, Packages and ProjectSettings, before anything is saved.
             if (existed)
@@ -294,6 +298,12 @@ namespace UnityAiBridge.Tools
             }
 
             var wasDirty = target.isDirty;
+            if (wasDirty || target.path.Length == 0)
+            {
+                // Nobody can tell which of the unsaved changes are the user's. When the scene is closed, they are only in this file.
+                context.Files.KeepOnUndo(destination);
+            }
+
             if (!EditorSceneManager.SaveScene(target, destination, false))
             {
                 throw new ToolException(
@@ -364,7 +374,7 @@ namespace UnityAiBridge.Tools
                 Depth = entry.Depth,
                 Scene = entry.Scene,
                 Active = go.activeSelf,
-                ActiveInHierarchy = go.activeSelf && !go.activeInHierarchy ? false : (bool?)null,
+                ActiveInHierarchy = go.activeSelf && !SceneAccess.IsActive(go) ? false : (bool?)null,
                 ChildCount = entry.Transform.childCount,
                 HiddenDescendants = entry.Hidden > 0 ? entry.Hidden : (int?)null,
                 Tag = fields.Contains("tag") ? go.tag : null,
@@ -420,7 +430,7 @@ namespace UnityAiBridge.Tools
 
                 return (tagName == null || go.tag == tagName)
                        && (layerIndex == null || go.layer == layerIndex)
-                       && (active == null || go.activeInHierarchy == active)
+                       && (active == null || SceneAccess.IsActive(go) == active)
                        && (componentType == null || go.GetComponent(componentType) != null);
             };
         }

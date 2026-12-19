@@ -30,13 +30,25 @@ namespace UnityAiBridge.Editor.Tests.Dispatching
         private int _wakes;
 
         /// <param name="tools">Tool methods with the attributes to register them with.</param>
-        public DispatcherHarness(string prefsKey, IEnumerable<(System.Reflection.MethodInfo, BridgeToolAttribute)> tools)
+        /// <param name="realProject">The folder of the open project, for tools that change its assets.</param>
+        public DispatcherHarness(
+            string prefsKey, IEnumerable<(System.Reflection.MethodInfo, BridgeToolAttribute)> tools, string realProject = null)
         {
             _prefsKey = prefsKey;
             EditorPrefs.DeleteKey(prefsKey);
             Policy = new AccessPolicy(prefsKey);
             Invoker = new ToolInvoker(ToolRegistry.Build(tools), Policy);
-            Store = new TestStore();
+            Store = new TestStore(realProject: realProject);
+            Create();
+        }
+
+        /// <summary>For the second half of a test that really reloads the domain: the store of the first half, and its access settings.</summary>
+        public DispatcherHarness(string prefsKey, IEnumerable<(System.Reflection.MethodInfo, BridgeToolAttribute)> tools, TestStore store)
+        {
+            _prefsKey = prefsKey;
+            Policy = new AccessPolicy(prefsKey);
+            Invoker = new ToolInvoker(ToolRegistry.Build(tools), Policy);
+            Store = store;
             Create();
         }
 

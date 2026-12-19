@@ -4,12 +4,23 @@
 
 ## [Не выпущено]
 
-### Добавлено
+### Добавлено (проверка игры)
 - Проверка игры в Play Mode (план `docs/plans/20261217-03-playtest.md`, [docs/playtest.md](docs/playtest.md)): время (`pause_game`, `resume_game`,
   `step_frames`, `set_time_scale`, `wait_game_time`), состояние (`get_runtime_values`, `set_runtime_value`, `wait_until`,
   `get_runtime_errors`), снимки игры с интерфейсом (`get_game_screenshot`, `capture_sequence`), ввод через виртуальные устройства
   Input System (`simulate_input`), интерфейс (`list_interactive_ui`, `click_ui`). Ошибки `INPUT_BACKEND_UNSUPPORTED` и `UI_BLOCKED`.
   Старый `UnityEngine.Input` не поддерживается; проверка на настоящей Match3Game не сделана.
+
+### Добавлено (ассеты, префабы, скрипты)
+- Сцены: `list_scenes`, `open_scene`, `create_scene`, `close_scene`, `set_active_scene`; объекты: `duplicate_game_objects`,
+  `update_game_objects`, `set_selection`.
+- Ассеты: `find_assets`, `get_asset`, `get_asset_dependencies`, `get_asset_references`, `find_unused_assets`, `create_folder`,
+  `import_asset`, `create_asset`, `copy_asset`, `move_asset`, `delete_assets`, `set_asset_properties`, `set_import_settings`.
+- Префабы: `create_prefab`, `create_prefab_variant`, `instantiate_prefab`, `get_prefab_overrides`, `apply_prefab_overrides`,
+  `revert_prefab_overrides`, `unpack_prefab`; ссылка `Assets/E.prefab#/E/Weapon` для объектов внутри префаба.
+- Скрипты и типы: `create_script`, `edit_script`, `attach_script`, `find_types`, `get_type_info`; меню: `list_menu_items`, `execute_menu_item`.
+- Коды ошибок `SCENE_DIRTY`, `ASSET_IN_USE`, `ASSET_EXISTS`, `PREFAB_IMMUTABLE`.
+- SDK: `context.Demand`, `context.Prefabs`, `context.Files.RegisterCopy`, `context.Files.KeepOnUndo`.
 
 ### Изменено
 - Долгая операция, у которой истёк срок, получает `Cancel`: раньше она продолжалась и мешала следующему вызову.
@@ -19,6 +30,10 @@
 - `get_scene_screenshot`: вид Scene был пустым, если окно Scene переключили в 2D, а его вкладка скрыта.
 - `get_scene_screenshot`: вид Game показывал старый текст интерфейса сразу после изменения.
 - `get_scene_screenshot`: вид Game оставлял в консоли предупреждение `Releasing render texture...`.
+- Отмена `save_scene` не теряет работу пользователя, сохранённую вместе с изменениями агента: она остаётся копией (`replacedFiles`).
+- `save_scene` отказывает, если файл только для чтения или лежит в пакете, установленном из другого места.
+- `enter_play_mode` отказывает, если в Prefab Mode есть несохранённые изменения: Unity спросила бы о них в модальном окне.
+- Сбой долгой операции не советует отмену, если файл скопирован, но не изменён.
 - `get_operation` и `cancel_operation` больше не говорят, что команда не выполнялась, если редактор не удалось спросить.
 
 ## [0.1.0]
