@@ -512,6 +512,33 @@ namespace UnityAiBridge.Editor.Tests
         }
 
         [UnityTest]
+        public IEnumerator Element_of_UI_Toolkit_is_clicked_also_while_another_window_has_the_focus()
+        {
+            yield return new EnterPlayMode(false);
+            yield return Updates(2);
+            var document = Document("Hud");
+            var clicks = 0;
+            var play = new UnityEngine.UIElements.Button { name = "play-button" };
+            Place(play, 100, 100, 200, 40);
+            play.clicked += () => clicks++;
+            document.rootVisualElement.Add(play);
+            var window = ScriptableObject.CreateInstance<SmallWindow>();
+            _made.Add(window);
+            window.Show();
+            window.Focus();
+            yield return Updates(4);
+
+            // The scene has no EventSystem: the one of UI Toolkit sleeps without the focus and would take the click only when the user comes back.
+            Assert.That(Application.isFocused, Is.False);
+            var outcome = new Outcome();
+            yield return Click(outcome, "/Hud::play-button");
+
+            Assert.That(outcome.Click.Clicked, Is.True, outcome.Click.Stopped);
+            Assert.That(clicks, Is.EqualTo(1));
+            Assert.That(Application.isFocused, Is.False);
+        }
+
+        [UnityTest]
         public IEnumerator Element_of_UI_Toolkit_under_another_one_is_blocked_by_it()
         {
             yield return new EnterPlayMode(false);

@@ -156,8 +156,20 @@ namespace UnityAiBridge.Tools
         /// <summary>The grid as a picture: the frames in reading order, each with its number, frame and time.</summary>
         public byte[] Compose(out Vector2Int size)
         {
-            var layout = Layout(Tiles.Count);
-            size = new Vector2Int(layout.x * _tileWidth, layout.y * _tileHeight);
+            var tiles = new List<(Color32[] Pixels, string Label)>(Tiles.Count);
+            for (var i = 0; i < Tiles.Count; i++)
+            {
+                tiles.Add((Tiles[i].Pixels, LabelOf(i + 1, Tiles[i])));
+            }
+
+            return ComposeGrid(tiles, _tileWidth, _tileHeight, out size);
+        }
+
+        /// <summary>The pictures in reading order, each with its label, as one PNG. The rows of the pixels go from the bottom up.</summary>
+        public static byte[] ComposeGrid(IReadOnlyList<(Color32[] Pixels, string Label)> tiles, int tileWidth, int tileHeight, out Vector2Int size)
+        {
+            var layout = Layout(tiles.Count);
+            size = new Vector2Int(layout.x * tileWidth, layout.y * tileHeight);
             var grid = new Texture2D(size.x, size.y, TextureFormat.RGB24, false);
             try
             {
@@ -168,13 +180,12 @@ namespace UnityAiBridge.Tools
                 }
 
                 grid.SetPixels32(background);
-                var scale = Mathf.Clamp(_tileWidth / 256, 1, 4);
-                for (var i = 0; i < Tiles.Count; i++)
+                var scale = Mathf.Clamp(tileWidth / 256, 1, 4);
+                for (var i = 0; i < tiles.Count; i++)
                 {
-                    var tile = Tiles[i];
-                    var pixels = (Color32[])tile.Pixels.Clone();
-                    PixelFont.DrawLabel(pixels, _tileWidth, _tileHeight, LabelOf(i + 1, tile), scale);
-                    grid.SetPixels32((i % layout.x) * _tileWidth, (layout.y - 1 - (i / layout.x)) * _tileHeight, _tileWidth, _tileHeight, pixels);
+                    var pixels = (Color32[])tiles[i].Pixels.Clone();
+                    PixelFont.DrawLabel(pixels, tileWidth, tileHeight, tiles[i].Label, scale);
+                    grid.SetPixels32((i % layout.x) * tileWidth, (layout.y - 1 - (i / layout.x)) * tileHeight, tileWidth, tileHeight, pixels);
                 }
 
                 grid.Apply();

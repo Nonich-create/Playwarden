@@ -123,6 +123,15 @@ E2E требует закрытого `unity/TestProject`, открывает о
 - `EditorUtility.CollectDependencies` не возвращает `LightingDataAsset`.
 - `RequestScriptCompilation` прерывает идущую компиляцию; классы остаются старыми до перезагрузки домена.
 - `ScriptAttachTests` без `ScriptCompilationTests` в одном фильтре может сорвать прогон: оставленная компиляция перезагружает домен.
+- Анимация: дорожки со ссылками (`m_Sprite`) `AnimationMode` применяет, только если у корня есть `Animator`. Клип внутри FBX только для чтения.
+  Если сохранение отклонено (`OnWillSaveAssets`), файл не меняется и восстановление из копии не перечитывает ассет: после отказа забывать правки в памяти
+  (`ControllerApplier.Forget`). Значения форматировать через `InvariantCulture`. Подробнее: [docs/animation.md](docs/animation.md).
+- Анимация: кривая одной оси `position`, `rotation`, `scale` обнуляет остальные (у `scale` — 1): писать все три. `m_LocalPosition.x|y` под типом
+  `RectTransform` Unity не проигрывает: писать под `Transform`. `clip.length` учитывает и события.
+- После `RemoveObjectFromAsset` часть ассета не вернуть, пока файл не сохранится снова: удалять после первого удачного сохранения.
+- `SkinnedMeshRenderer` в одном кадре рисует одну позу на все `Camera.Render`, если не включить `forceMatrixRecalculationPerRender`; его `bounds`
+  после смены позы старые (`SceneRenderer.PosedBoundsOf`).
+- UI Toolkit без `EventSystem` не берёт ввод, пока `Application.isFocused` ложно (зависит от порядка тестов): это снимает `InputTakeover`.
 - Процессы Unity останавливать только те, что запущены этой работой, по их id.
 
 ## Не проверено

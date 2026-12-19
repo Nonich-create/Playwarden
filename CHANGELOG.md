@@ -4,6 +4,17 @@
 
 ## [Не выпущено]
 
+### Добавлено (анимация)
+- Клипы и Animator (план `docs/plans/20261217-07-animation.md`, [docs/animation.md](docs/animation.md)): `create_animation_clip`,
+  `update_animation_clip`, `get_animation_clip`, `apply_animator_controller`, `get_animator_controller`, `set_animator`,
+  `validate_animation` (`MISSING_BINDING`, `UNREACHABLE_STATE`, `MISSING_MOTION`, `UNKNOWN_PARAMETER`), `preview_animation` (сетка из 1-9 моментов).
+  Ошибка `CLIP_READ_ONLY`. `package.json` объявляет модуль `com.unity.modules.animation`.
+
+### Исправлено
+- Инструменты ассетов отказывают до первого изменения, если Unity не сохранила несохранённую работу пользователя в этом ассете.
+- `undo_operation` считает более поздним изменением и ассет, изменённый в редакторе без сохранения: раньше эта работа терялась молча.
+- `click_ui` и `simulate_input`: клик по UI Toolkit в сцене без `EventSystem` доходит, когда окно игры не в фокусе.
+
 ### Добавлено (проверка игры)
 - Проверка игры в Play Mode (план `docs/plans/20261217-03-playtest.md`, [docs/playtest.md](docs/playtest.md)): время (`pause_game`, `resume_game`,
   `step_frames`, `set_time_scale`, `wait_game_time`), состояние (`get_runtime_values`, `set_runtime_value`, `wait_until`,

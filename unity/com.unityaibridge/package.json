@@ -5,6 +5,7 @@
   "description": "Lets AI agents read and change a Unity project through the editor.",
   "unity": "6000.3",
   "dependencies": {
+    "com.unity.modules.animation": "1.0.0",
     "com.unity.modules.imageconversion": "1.0.0",
     "com.unity.modules.physics": "1.0.0",
     "com.unity.modules.screencapture": "1.0.0",
