@@ -167,7 +167,7 @@ namespace UnityAiBridge.Editor.Registry
         private static bool IsBuiltIn(MethodInfo method)
         {
             var assembly = method.Module.Assembly.GetName().Name;
-            return assembly == "UnityAiBridge.Tools" || assembly == "UnityAiBridge.Editor";
+            return assembly == "UnityAiBridge.Tools" || assembly == "UnityAiBridge.Editor" || assembly == "UnityAiBridge.Tools.UGui";
         }
 
         private static string FullName(MethodInfo method)

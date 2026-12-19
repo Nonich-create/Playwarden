@@ -5,3 +5,4 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("UnityAiBridge.Tools.InputSystem")]
 [assembly: InternalsVisibleTo("UnityAiBridge.Tools.UGui")]
 [assembly: InternalsVisibleTo("UnityAiBridge.Editor.Tests")]
+[assembly: InternalsVisibleTo("UnityAiBridge.Tools.UGui.Tests")]

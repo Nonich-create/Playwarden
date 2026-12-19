@@ -4,6 +4,14 @@
 
 ## [Не выпущено]
 
+### Добавлено (интерфейс)
+- Интерфейс (план `docs/plans/20261217-06-ui.md`, [docs/ui.md](docs/ui.md)): uGUI с TextMeshPro (`build_ui`, `set_rect_transform`,
+  `add_ui_listener`, `get_ui_layout`, `import_tmp_resources`), UI Toolkit (`write_ui_document`, `create_panel_settings`, `add_ui_document`),
+  снимок `capture_ui` и проверка раскладки `validate_ui` в нескольких разрешениях. Ошибки `TMP_RESOURCES_MISSING` и `UXML_INVALID`.
+  Сборка `UnityAiBridge.Tools.UGui` появляется, только если установлен `com.unity.ugui`. Не проверено: Render Pipeline, Canvas
+  в режимах Screen Space Camera и World Space, настоящий проект с готовым интерфейсом.
+- Файлы, открытые в UI Builder с несохранёнными правками, инструменты ассетов и отмена не трогают (`SCENE_DIRTY`, `ASSET_IN_USE`).
+
 ### Добавлено (анимация)
 - Клипы и Animator (план `docs/plans/20261217-07-animation.md`, [docs/animation.md](docs/animation.md)): `create_animation_clip`,
   `update_animation_clip`, `get_animation_clip`, `apply_animator_controller`, `get_animator_controller`, `set_animator`,

@@ -218,6 +218,7 @@ namespace UnityAiBridge.Tools
             var target = ResolveTarget(path, destination, isFolder);
             AssetPaths.DemandAccess(context, path, target);
             PrefabMode.RequireSaved(new[] { path }, "the copy would not have them");
+            OpenUiDocuments.RequireSaved(new[] { path }, "the copy would not have them");
             var unsaved = OpenScenes(path).Where(s => s.isDirty).Select(s => s.path).ToList();
             if (unsaved.Count > 0)
             {
@@ -254,6 +255,7 @@ namespace UnityAiBridge.Tools
             AssetPaths.DemandAccess(context, path, target);
             AssetPaths.RequireWritable(path);
             PrefabMode.RequireSaved(new[] { path }, "an undo of the move would lose them");
+            OpenUiDocuments.RequireSaved(new[] { path }, "Unity would ask the user which version to keep");
             var refusal = AssetDatabase.ValidateMoveAsset(path, target);
             if (!string.IsNullOrEmpty(refusal))
             {
@@ -295,6 +297,7 @@ namespace UnityAiBridge.Tools
             AssetPaths.DemandAccess(context, paths.ToArray());
             paths.ForEach(AssetPaths.RequireWritable);
             PrefabMode.RequireSaved(paths, "they would be lost with the file");
+            OpenUiDocuments.RequireClosed(paths);
             var open = paths.SelectMany(OpenScenes).Select(s => s.path).ToList();
             if (open.Count > 0)
             {
@@ -383,6 +386,8 @@ namespace UnityAiBridge.Tools
             {
                 throw new ToolException(ToolErrorCodes.InvalidArguments, $"'{path}' has no import settings.");
             }
+
+            OpenUiDocuments.RequireSaved(new[] { path }, "the import makes Unity ask the user which version to keep");
 
             var before = PropertyWrites.Read(context, importer, values, "values");
             var known = new HashSet<string>(Messages(path, ImportLogFlags.Error));

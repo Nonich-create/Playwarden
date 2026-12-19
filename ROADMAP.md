@@ -11,6 +11,8 @@
   префабы, скрипты. Скрипт с настоящими ошибками компиляции проверен только имитацией.
 - [20261217-03-playtest](docs/plans/20261217-03-playtest.md) — время, состояние, имитация ввода, снимки с интерфейсом, клик по UI в Play Mode.
   Проверка на настоящей Match3Game осталась (раздел «Post-Completion» плана).
+- [20261217-06-ui](docs/plans/20261217-06-ui.md) — интерфейс: uGUI с TextMeshPro и UI Toolkit, снимок и проверка раскладки ([docs/ui.md](docs/ui.md)).
+  Не проверено: Render Pipeline, Canvas в режимах Screen Space Camera и World Space.
 - [20261217-07-animation](docs/plans/20261217-07-animation.md) — клипы, контроллер Animator одним описанием, проверка и покадровый просмотр
   ([docs/animation.md](docs/animation.md)). Не проверено: клипы гуманоидов на настоящей модели, SRP-проект.
 
@@ -20,7 +22,6 @@
 |---|---|
 | [04-change-control](docs/plans/20261217-04-change-control.md) | История изменений, контрольные точки, пробный прогон, пакетное выполнение, окно плагина, выполнение C# |
 | [05-project-ops](docs/plans/20261217-05-project-ops.md) | Тесты проекта, профайлер, настройки, пакеты, сборка |
-| [06-ui](docs/plans/20261217-06-ui.md) | Интерфейс: uGUI с TextMeshPro и UI Toolkit |
 | [08-rendering-physics-nav](docs/plans/20261217-08-rendering-physics-nav.md) | Материалы, свет, камеры, физика, NavMesh |
 | [09-terrain](docs/plans/20261217-09-terrain.md) | Ландшафт |
 
