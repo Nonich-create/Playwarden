@@ -17,6 +17,8 @@
 ### Добавлено (ландшафт)
 - Ландшафт (план `docs/plans/20261217-09-terrain.md`, [docs/terrain.md](docs/terrain.md)): `create_terrain`, `sculpt_terrain`, `set_terrain_layers`, `paint_terrain`,
   `scatter_trees`, `scatter_details`, `clear_vegetation`, `place_on_terrain`, `get_terrain_info`, `analyze_terrain`, `sample_terrain`; один seed даёт один результат.
+- `set_terrain_layers` не теряет раскраску: слой называют по `index` или `asset`, изменённый слой получает новый файл, слой с землёй убирает только `removePainted`. Траве доступна
+  вся густота режима ландшафта, редкая трава растёт в части клеток. Ответы называют другие ландшафты с тем же файлом данных; мазки кисти, которые ещё на видеокарте, учитываются.
 
 ### Добавлено (тесты и профайлер, план `docs/plans/20261217-05-project-ops.md`)
 - `list_tests`, `run_tests` (категория `Test`, отдельная сборка, нужен пакет Test Framework): прогон EditMode и PlayMode, счётчики и упавшие тесты; отказ при несохранённых сценах.

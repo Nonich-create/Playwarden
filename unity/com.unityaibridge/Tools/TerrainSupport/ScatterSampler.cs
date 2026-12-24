@@ -120,16 +120,20 @@ namespace UnityAiBridge.Tools
     /// <summary>The plants of every cell of a detail map, <c>[row, column]</c>.</summary>
     internal sealed class DetailGrid
     {
-        public DetailGrid(int[,] counts, int planted)
+        public DetailGrid(int[,] counts, int planted, int reached)
         {
             Counts = counts;
             Planted = planted;
+            Reached = reached;
         }
 
         public int[,] Counts { get; }
 
         /// <summary>The cells that got at least one plant.</summary>
         public int Planted { get; }
+
+        /// <summary>The cells that the rules take at all.</summary>
+        public int Reached { get; }
     }
 
     internal sealed class ScatterOutcome
@@ -253,13 +257,17 @@ namespace UnityAiBridge.Tools
             return outcome;
         }
 
-        /// <summary>How much grass each cell of a detail map gets: the weight of its centre times the density, in whole plants up to `most`.</summary>
+        /// <summary>
+        /// How much grass each cell of a detail map gets: the weight of its centre times the density, up to `most`. The map holds whole numbers only, and
+        /// what is left over decides by chance whether the cell gets one more: so thin grass stands in some cells, where rounding would leave all of them empty.
+        /// </summary>
         /// <exception cref="OperationCanceledException">Cancelled; nothing is changed.</exception>
         public static DetailGrid DetailCounts(
-            ScatterField field, SampleRect cells, int resolution, Vector3 position, Vector3 size, float density, int most, CancellationToken token)
+            ScatterField field, SampleRect cells, int resolution, Vector3 position, Vector3 size, float density, int most, int seed, CancellationToken token)
         {
             var counts = new int[cells.Rows, cells.Columns];
             var planted = 0;
+            var reached = 0;
             for (var row = 0; row < cells.Rows; row++)
             {
                 token.ThrowIfCancellationRequested();
@@ -272,7 +280,10 @@ namespace UnityAiBridge.Tools
                         continue;
                     }
 
-                    var count = (int)Math.Round(field.Weight(x, z) * density * most);
+                    var amount = (double)(field.Weight(x, z) * density * most);
+                    reached += amount > 0 ? 1 : 0;
+                    var count = (int)amount;
+                    count += amount > count && Unit(seed, cells.Column + column, cells.Row + row, 7) < amount - count ? 1 : 0;
                     if (count > 0)
                     {
                         counts[row, column] = Math.Min(count, most);
@@ -281,7 +292,7 @@ namespace UnityAiBridge.Tools
                 }
             }
 
-            return new DetailGrid(counts, planted);
+            return new DetailGrid(counts, planted, reached);
         }
 
         /// <summary>A number from 0 up to, but not including, 1 that depends only on its arguments.</summary>

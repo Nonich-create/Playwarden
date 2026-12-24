@@ -43,6 +43,7 @@ namespace UnityAiBridge.Tools
         private int _dirtyCount;
         private bool _foreign;
         private bool _takenBack;
+        private bool _saved;
         private bool _open;
 
         /// <param name="before">The heights of the samples when the calculation started, from 0 to 1.</param>
@@ -101,6 +102,7 @@ namespace UnityAiBridge.Tools
 
                 TerrainSaveGuard.Path = null;
                 AssetEditTools.Save(_data, _target.Path);
+                _saved = true;
                 if (_sinceBreath.ElapsedMilliseconds >= BudgetMs)
                 {
                     // The dispatcher reads the file now, which takes its time too. Nothing can fail or be cancelled any more.
@@ -122,7 +124,7 @@ namespace UnityAiBridge.Tools
         private void Open()
         {
             _open = true;
-            _dirtyCount = EditorUtility.GetDirtyCount(_data);
+            CountOwn();
             TerrainSaveGuard.Path = _target.Path;
             EditorApplication.LockReloadAssemblies();
             AssemblyReloadEvents.beforeAssemblyReload += OnReload;
@@ -142,8 +144,12 @@ namespace UnityAiBridge.Tools
         // The lock does not stop everything, and nothing of this class lives on after a reload. The lock itself would.
         private void OnReload()
         {
-            ToolLog.Trace($"Terrain {_target.Path}, request {_context.RequestId}: scripts are reloaded in the middle of the writing, {_writtenRows} rows are taken back.");
-            TakeBack();
+            if (!_saved)
+            {
+                ToolLog.Trace($"Terrain {_target.Path}, request {_context.RequestId}: scripts are reloaded in the middle of the writing, {_writtenRows} rows are taken back.");
+                TakeBack();
+            }
+
             Close();
         }
 
@@ -171,7 +177,7 @@ namespace UnityAiBridge.Tools
         }
 
         // Task.Yield would not do: Unity runs what waits there several times in one update.
-        private static Task NextUpdate()
+        internal static Task NextUpdate()
         {
             var next = new TaskCompletionSource<bool>();
             void Tick()
@@ -196,10 +202,17 @@ namespace UnityAiBridge.Tools
             CountOwn();
         }
 
-        // Every change of a terrain, whoever makes it, adds to the count of its asset.
+        // Every change of a terrain, whoever makes it, adds to the count of its asset or of the textures in it.
         private void NoteForeign()
         {
-            if (EditorUtility.GetDirtyCount(_data) != _dirtyCount && !_foreign)
+            if (DirtyCount() == _dirtyCount)
+            {
+                return;
+            }
+
+            // A stroke of a brush may still be on the graphics card only.
+            TerrainTarget.Sync(_data);
+            if (!_foreign)
             {
                 _foreign = true;
                 ToolLog.Trace($"Terrain {_target.Path}, request {_context.RequestId}: somebody else changes the terrain data while the heights are written, {_writtenRows} rows so far.");
@@ -208,7 +221,18 @@ namespace UnityAiBridge.Tools
 
         private void CountOwn()
         {
-            _dirtyCount = EditorUtility.GetDirtyCount(_data);
+            _dirtyCount = DirtyCount();
+        }
+
+        private int DirtyCount()
+        {
+            var count = EditorUtility.GetDirtyCount(_data);
+            foreach (var texture in _data.alphamapTextures)
+            {
+                count += EditorUtility.GetDirtyCount(texture);
+            }
+
+            return count;
         }
 
         private void Require(float[,] expected, int row, int rows, string what)

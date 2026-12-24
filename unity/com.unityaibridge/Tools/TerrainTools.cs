@@ -176,7 +176,7 @@ namespace UnityAiBridge.Tools
         [BridgeTool(
             "sculpt_terrain",
             "Shapes the relief of a terrain with a list of operations, done one after the other: hills, mountains, valleys, plateaus, flat building sites, smoothing, terraces. "
-            + "Later ones work on the result of those before them, so put flat places last. Places are in world metres. The answer has the seed: "
+            + "Later ones work on the result of those before them, so put flat places last. Places are in world metres. Trees and grass stay on the ground and move up and down with it. The answer has the seed: "
             + "the same operations with the same seed and base Flat give the same relief again. 'clampedLow' and 'clampedHigh' count the samples that were cut off at the bottom and at the top of the terrain. "
             + "When the user changes the heights meanwhile, the command is refused and the work of the user stays. analyze_terrain and sample_terrain measure the result.",
             Category = Category, Access = AccessLevel.AssetWrite, Modes = ToolModes.Edit, UsesUndo = false)]
@@ -225,6 +225,7 @@ namespace UnityAiBridge.Tools
             await writer.WriteAsync();
 
             var warnings = WarningsOf(operations, relief, target);
+            target.WarnOfOthers(warnings);
             if (writer.HasForeignChanges)
             {
                 warnings.Add("Something else of the terrain, such as its textures or trees, was changed in the editor at the same time and is saved together with the heights. "
@@ -282,6 +283,8 @@ namespace UnityAiBridge.Tools
             data.size = size;
             // As the menu of Unity does. Without it a terrain takes no grass.
             data.SetDetailResolution(1024, 32);
+            // The default of Unity, said here because the thickness of grass depends on it.
+            data.SetDetailScatterMode(DetailScatterMode.CoverageMode);
             if (data.heightmapResolution != resolution || data.size != size)
             {
                 var got = $"{data.heightmapResolution} samples and the size {data.size}";

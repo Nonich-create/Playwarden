@@ -17,12 +17,21 @@ namespace UnityAiBridge.Tools
 
         public string Name { get; set; } = "";
 
+        /// <summary>The TerrainLayer file; null when it is missing.</summary>
+        public string? Asset { get; set; }
+
         /// <summary>The asset path of the colour texture; null when the layer has none.</summary>
         public string? Diffuse { get; set; }
 
+        public string? Normal { get; set; }
+
+        /// <summary>Metres that one copy of the texture covers along x.</summary>
         public float TileSize { get; set; }
 
-        /// <summary>The share of the area that the layer covers, from 0 to 1. Only in analyze_terrain.</summary>
+        /// <summary>The same along z.</summary>
+        public float TileSizeZ { get; set; }
+
+        /// <summary>The share of the area that the layer covers, from 0 to 1. Only in analyze_terrain, and only when a cell of the texture map lies in the region.</summary>
         public double? Share { get; set; }
     }
 
@@ -139,7 +148,7 @@ namespace UnityAiBridge.Tools
         /// <summary>The texture layers with the share of the measured area that each covers; empty when the terrain has none.</summary>
         public List<TerrainLayerReport> LayerShares { get; set; } = new List<TerrainLayerReport>();
 
-        /// <summary>The trees and the grass in the measured area.</summary>
+        /// <summary>The trees and the grass in 'region' as it was given.</summary>
         public VegetationInfo Vegetation { get; set; } = new VegetationInfo();
 
         public long Ms { get; set; }
@@ -214,6 +223,8 @@ namespace UnityAiBridge.Tools
                 warnings.Add("The terrain has no texture layers: set_terrain_layers adds them.");
             }
 
+            target.WarnOfOthers(warnings);
+
             var info = new TerrainInfo
             {
                 Terrain = ComponentTools.RefOf(context, target.Terrain.gameObject),
@@ -230,7 +241,7 @@ namespace UnityAiBridge.Tools
                 MaxSlope = stats.MaxSlope,
                 AlphamapResolution = data.alphamapResolution,
                 Layers = layers,
-                Vegetation = VegetationOf(target, null),
+                Vegetation = VegetationOf(target, null, warnings),
                 Warnings = warnings.Count > 0 ? warnings : null
             };
             ToolLog.Trace($"Terrain {target.Path} described, request {context.RequestId}: heights {Text(stats.MinHeight)} to {Text(stats.MaxHeight)}, {layers.Count} layers, {info.Vegetation.Trees} trees.");
@@ -269,9 +280,13 @@ namespace UnityAiBridge.Tools
             {
                 warnings.Add("The terrain has no texture layers, so there are no layer shares: set_terrain_layers adds them.");
             }
+            else if (!(SplatRules.FindCells(region, target.Position, target.Size, data.alphamapResolution) is { } cells))
+            {
+                warnings.Add(FormattableString.Invariant(
+                    $"'region' is so small that no cell of the texture map has its centre in it, so there are no layer shares. A cell is {target.Size.x / data.alphamapResolution:0.##} x {target.Size.z / data.alphamapResolution:0.##} m. sample_terrain tells the layer at a place."));
+            }
             else
             {
-                var cells = SplatRules.Cells(region, target.Position, target.Size, data.alphamapResolution);
                 var shares = ShareOf(data, cells, layers.Count);
                 for (var i = 0; i < layers.Count; i++)
                 {
@@ -294,7 +309,7 @@ namespace UnityAiBridge.Tools
                 WalkableRatio = Math.Round(stats.WalkableRatio, 4),
                 SlopeBands = BandsOf(stats),
                 LayerShares = layers,
-                Vegetation = VegetationOf(target, region == null ? null : measured),
+                Vegetation = VegetationOf(target, region, warnings),
                 Warnings = warnings.Count > 0 ? warnings : null
             };
             analysis.Ms = watch.ElapsedMilliseconds;
@@ -421,13 +436,16 @@ namespace UnityAiBridge.Tools
             for (var i = 0; i < layers.Length; i++)
             {
                 var layer = layers[i];
-                var diffuse = layer != null && layer.diffuseTexture != null ? AssetDatabase.GetAssetPath(layer.diffuseTexture) : null;
+                string? PathOf(UnityEngine.Object? asset) => asset != null && AssetDatabase.GetAssetPath(asset) is { Length: > 0 } path ? path : null;
                 result.Add(new TerrainLayerReport
                 {
                     Index = i,
                     Name = layer != null ? layer.name : "(missing)",
-                    Diffuse = string.IsNullOrEmpty(diffuse) ? null : diffuse,
-                    TileSize = layer != null ? layer.tileSize.x : 0
+                    Asset = PathOf(layer),
+                    Diffuse = layer != null ? PathOf(layer.diffuseTexture) : null,
+                    Normal = layer != null ? PathOf(layer.normalMapTexture) : null,
+                    TileSize = layer != null ? layer.tileSize.x : 0,
+                    TileSizeZ = layer != null ? layer.tileSize.y : 0
                 });
             }
 
@@ -460,7 +478,7 @@ namespace UnityAiBridge.Tools
         }
 
         /// <param name="area">Null for the whole terrain.</param>
-        private static VegetationInfo VegetationOf(TerrainTarget target, TerrainRegion? area)
+        private static VegetationInfo VegetationOf(TerrainTarget target, TerrainRegion? area, List<string> warnings)
         {
             var data = target.Data;
             var info = new VegetationInfo { DetailResolution = data.detailResolution };
@@ -474,7 +492,7 @@ namespace UnityAiBridge.Tools
                 {
                     var x = target.Position.x + tree.position.x * (double)target.Size.x;
                     var z = target.Position.z + tree.position.z * (double)target.Size.z;
-                    if (x < area.X || x > area.X + area.Width || z < area.Z || z > area.Z + area.Length)
+                    if (x < area.X || x > (double)area.X + area.Width || z < area.Z || z > (double)area.Z + area.Length)
                     {
                         continue;
                     }
@@ -497,25 +515,36 @@ namespace UnityAiBridge.Tools
             var resolution = data.detailResolution;
             if (details.Length > 0 && resolution > 0)
             {
-                var cells = area == null ? new SampleRect(0, 0, resolution, resolution) : SplatRules.Cells(area, target.Position, target.Size, resolution, "detail map");
+                var cells = SplatRules.FindCells(area, target.Position, target.Size, resolution);
+                if (cells == null)
+                {
+                    warnings.Add(FormattableString.Invariant(
+                        $"'region' is so small that no cell of the detail map has its centre in it, so its grass is not counted. A cell is {target.Size.x / resolution:0.##} x {target.Size.z / resolution:0.##} m."));
+                }
+
                 for (var i = 0; i < details.Length; i++)
                 {
-                    var layer = data.GetDetailLayer(cells.Column, cells.Row, cells.Columns, cells.Rows, i);
-                    var covered = 0;
-                    foreach (var n in layer)
-                    {
-                        if (n > 0)
-                        {
-                            covered++;
-                        }
-                    }
-
+                    var covered = cells is { } c ? Covered(data.GetDetailLayer(c.Column, c.Row, c.Columns, c.Rows, i)) : 0;
                     var asset = details[i].usePrototypeMesh ? (UnityEngine.Object?)details[i].prototype : details[i].prototypeTexture;
                     info.DetailPrototypes.Add(new DetailPrototypeInfo { Index = i, Asset = asset == null ? "(missing)" : AssetDatabase.GetAssetPath(asset), Cells = covered });
                 }
             }
 
             return info;
+        }
+
+        private static int Covered(int[,] layer)
+        {
+            var covered = 0;
+            for (var row = 0; row < layer.GetLength(0); row++)
+            {
+                for (var column = 0; column < layer.GetLength(1); column++)
+                {
+                    covered += layer[row, column] > 0 ? 1 : 0;
+                }
+            }
+
+            return covered;
         }
 
         private static List<SlopeBand> BandsOf(TerrainStatistics stats)

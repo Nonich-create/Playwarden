@@ -45,8 +45,8 @@ namespace UnityAiBridge.Editor.Tests
             Assert.That(rule["height"]["properties"].Children<JProperty>().Select(p => p.Name), Is.EquivalentTo(new[] { "min", "max", "falloff" }));
             Assert.That(schema["required"].Values<string>(), Is.EquivalentTo(new[] { "terrain", "rules" }));
             var layers = Bridge.Invoker.Find("set_terrain_layers").ToDescriptor().InputSchema["properties"]["layers"]["items"];
-            Assert.That(layers["required"].Values<string>(), Is.EqualTo(new[] { "diffuse" }));
-            Assert.That(layers["properties"].Children<JProperty>().Select(p => p.Name), Is.EquivalentTo(new[] { "diffuse", "normal", "tileSize" }));
+            Assert.That(layers["required"]?.Values<string>() ?? new string[0], Is.Empty, "A layer may be named by its index alone.");
+            Assert.That(layers["properties"].Children<JProperty>().Select(p => p.Name), Is.EquivalentTo(new[] { "index", "asset", "diffuse", "normal", "tileSize" }));
         }
 
         // ----- set_terrain_layers -----
@@ -121,7 +121,7 @@ namespace UnityAiBridge.Editor.Tests
             var weights = Weights();
             Assert.That((Dominant(weights, 50, 50), Dominant(weights, 150, 50), Dominant(weights, 150, 150)), Is.EqualTo((1, 2, 0)));
 
-            yield return Ok("set_terrain_layers", new { terrain = "/Island", layers = new object[] { new { diffuse = Texture("Grass", Color.green) }, new { diffuse = Texture("Sand", Color.green) } } });
+            yield return Ok("set_terrain_layers", new { terrain = "/Island", layers = new object[] { new { diffuse = Texture("Grass", Color.green) }, new { diffuse = Texture("Sand", Color.green) } }, removePainted = true });
 
             weights = Weights();
             Assert.That(weights.GetLength(2), Is.EqualTo(2));
@@ -174,7 +174,7 @@ namespace UnityAiBridge.Editor.Tests
             yield return SetLayers("Grass", "Rock");
             yield return PaintRules(new object[] { new { layer = 1 } }, new { x = 0, z = 0, width = 100, length = 200 });
             var painted = Weights();
-            yield return SetLayers("Grass");
+            yield return Ok("set_terrain_layers", new { terrain = "/Island", layers = new[] { new { index = 0 } }, removePainted = true });
             Assert.That(Weights().GetLength(2), Is.EqualTo(1));
 
             Revert(Result.RequestId);
@@ -476,6 +476,60 @@ namespace UnityAiBridge.Editor.Tests
             Assert.That(Weights(), Is.EqualTo(before));
             Assert.That(EditorUtility.IsDirty(Load()), Is.False);
             Assert.That(File.ReadAllBytes(Island), Is.EqualTo(file));
+        }
+
+        // ----- the editor stays alive -----
+
+        [UnityTest]
+        [Explicit("Tells how long big maps hold the editor and how much memory they take. The numbers depend on the machine.")]
+        public IEnumerator Big_maps_hold_the_editor_for_a_short_time_only()
+        {
+            yield return Small();
+            Load().alphamapResolution = 2048;
+            Load().SetDetailResolution(2048, 32);
+            yield return SetLayers("A", "B", "C", "D");
+            yield return Measured("paint_terrain", new { terrain = "/Island", rules = new object[] { new { layer = 1, noise = new { scale = 30 } }, new { layer = 2, noise = new { scale = 20 } }, new { layer = 3, noise = new { scale = 10 } } } });
+            foreach (var name in new[] { "A", "B", "C", "D" })
+            {
+                yield return Ok("scatter_details", new { terrain = "/Island", prefabOrTexture = Texture(name, Color.green), density = 1 });
+            }
+
+            yield return Measured("clear_vegetation", new { terrain = "/Island" });
+        }
+
+        private IEnumerator Measured(string tool, object args)
+        {
+            for (var i = 0; i < 4; i++)
+            {
+                yield return null;
+                Bridge.Update();
+            }
+
+            var longest = 0L;
+            var before = GC.GetTotalMemory(true);
+            var most = before;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            void Tick()
+            {
+                longest = Math.Max(longest, watch.ElapsedMilliseconds);
+                most = Math.Max(most, GC.GetTotalMemory(false));
+                watch.Restart();
+            }
+
+            EditorApplication.update += Tick;
+            try
+            {
+                yield return Ok(tool, args);
+                yield return null;
+                yield return null;
+            }
+            finally
+            {
+                EditorApplication.update -= Tick;
+            }
+
+            Console.WriteLine($"{tool}: calculated in {Result.Data["calculationMs"]} ms, written in {Result.Data["writeMs"]} ms, the longest pause {longest} ms, managed memory up by {(most - before) / 1000000} MB at most.");
+            Assert.That(longest, Is.LessThan(3000));
         }
 
         // Refuses to save a file, as a version control system may do.

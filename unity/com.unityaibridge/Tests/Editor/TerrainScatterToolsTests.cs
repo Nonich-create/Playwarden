@@ -590,7 +590,7 @@ namespace UnityAiBridge.Editor.Tests
                     var steep = data.GetSteepness((column + 0.5f) / resolution, (row + 0.5f) / resolution);
                     if (steep < 8)
                     {
-                        Assert.That(layer[row, column], Is.EqualTo(8), $"Gentle at {column}, {row}: {steep} degrees.");
+                        Assert.That(layer[row, column], Is.InRange(127, 128), $"Gentle at {column}, {row}: {steep} degrees.");
                         checkedGentle++;
                     }
                     else if (steep > 16)
@@ -627,6 +627,37 @@ namespace UnityAiBridge.Editor.Tests
         }
 
         [UnityTest]
+        public IEnumerator The_thickest_grass_is_the_most_that_the_mode_of_the_terrain_takes([Values] DetailScatterMode mode)
+        {
+            yield return Small();
+            Assert.That(Load().detailScatterMode, Is.EqualTo(DetailScatterMode.CoverageMode), "As the menu of Unity makes it.");
+            Load().SetDetailScatterMode(mode);
+            var most = mode == DetailScatterMode.CoverageMode ? 255 : 16;
+
+            yield return Grow(Texture("Grass", Color.green), density: 1);
+            Assert.That(Grass(0).Cast<int>().Distinct(), Is.EqualTo(new[] { most }));
+            Assert.That(Load().ComputeDetailInstanceTransforms(3, 3, 0, 1, out _).Length, Is.GreaterThan(5), "Unity draws some.");
+
+            yield return Grow(Texture("Grass", Color.green), density: 0.5f);
+            Assert.That(Grass(0).Cast<int>().Average(), Is.EqualTo(most * 0.5).Within(0.1));
+
+            yield return Grow(Texture("Grass", Color.green), density: 0.001f);
+            Assert.That(Grass(0).Cast<int>().Average(), Is.EqualTo(most * 0.001).Within(most * 0.0002), "Thin grass stands in some cells, not in none.");
+            Assert.That(Result.Data["warnings"], Is.Null);
+        }
+
+        [UnityTest]
+        public IEnumerator Grass_that_is_too_thin_for_a_small_place_blames_the_density()
+        {
+            yield return Small();
+
+            yield return Grow(Texture("Grass", Color.green), density: 1e-7f, region: new { x = 0, z = 0, width = 2, length = 2 });
+
+            Assert.That((int)Result.Data["plantedCells"], Is.EqualTo(0));
+            Assert.That(Result.Data["warnings"][0].ToString(), Does.Contain("'density'").And.Not.Contain("change the rules"));
+        }
+
+        [UnityTest]
         public IEnumerator A_detail_is_added_once_and_the_other_grass_and_the_other_cells_stay()
         {
             yield return Small();
@@ -634,14 +665,14 @@ namespace UnityAiBridge.Editor.Tests
             var b = Texture("GrassB", Color.yellow);
             yield return Grow(a, density: 1);
             var resolution = Load().detailResolution;
-            Assert.That(Grass(0).Cast<int>().All(n => n == 16), Is.True);
+            Assert.That(Grass(0).Cast<int>().All(n => n == 255), Is.True);
 
             yield return Grow(b, density: 0.25f, region: new { x = 0, z = 0, width = 100, length = 200 });
             Assert.That(((int)Result.Data["prototype"], (bool)Result.Data["added"]), Is.EqualTo((1, true)));
             Assert.That(Load().detailPrototypes.Length, Is.EqualTo(2));
-            Assert.That(Grass(0).Cast<int>().All(n => n == 16), Is.True, "The first grass is not touched.");
+            Assert.That(Grass(0).Cast<int>().All(n => n == 255), Is.True, "The first grass is not touched.");
             var second = Grass(1);
-            Assert.That(second[10, 10], Is.EqualTo(4));
+            Assert.That(second[10, 10], Is.InRange(63, 64));
             Assert.That(second[10, resolution - 10], Is.EqualTo(0), "Outside of the region.");
             Assert.That(Count(second), Is.EqualTo(resolution * resolution / 2));
             Assert.That((int)Result.Data["cells"], Is.EqualTo(resolution * resolution / 2));
@@ -651,7 +682,8 @@ namespace UnityAiBridge.Editor.Tests
             Assert.That(((int)Result.Data["prototype"], (bool)Result.Data["added"]), Is.EqualTo((0, false)));
             Assert.That(Load().detailPrototypes.Length, Is.EqualTo(2));
             var first = Grass(0);
-            Assert.That((first[10, 10], first[10, resolution - 10]), Is.EqualTo((16, 8)), "The cells of the region are written again, the others stay.");
+            Assert.That(first[10, 10], Is.EqualTo(255));
+            Assert.That(first[10, resolution - 10], Is.InRange(127, 128), "The cells of the region are written again, the others stay.");
             Assert.That(Count(Grass(1)), Is.EqualTo(resolution * resolution / 2), "The other grass is not touched.");
         }
 
@@ -665,7 +697,7 @@ namespace UnityAiBridge.Editor.Tests
 
             var prototype = Load().detailPrototypes[0];
             Assert.That((prototype.usePrototypeMesh, AssetDatabase.GetAssetPath(prototype.prototype)), Is.EqualTo((true, rock)));
-            Assert.That(Grass(0)[5, 5], Is.EqualTo(5));
+            Assert.That(Grass(0)[5, 5], Is.InRange(76, 77));
         }
 
         [UnityTest]
@@ -679,7 +711,7 @@ namespace UnityAiBridge.Editor.Tests
 
             var layer = Grass(0);
             var resolution = Load().detailResolution;
-            Assert.That((layer[resolution / 2, resolution / 8], layer[resolution / 2, resolution * 5 / 8], layer[resolution / 2, resolution * 7 / 8]), Is.EqualTo((0, 16, 0)), "Rock, grass, the excluded strip.");
+            Assert.That((layer[resolution / 2, resolution / 8], layer[resolution / 2, resolution * 5 / 8], layer[resolution / 2, resolution * 7 / 8]), Is.EqualTo((0, 255, 0)), "Rock, grass, the excluded strip.");
         }
 
         [UnityTest]
@@ -731,7 +763,7 @@ namespace UnityAiBridge.Editor.Tests
             yield return Grow(Texture("GrassB", Color.yellow), density: 1);
             var second = LastRequestId;
             yield return Grow(Texture("GrassA", Color.green), density: 0.25f);
-            Assert.That(Grass(0)[1, 1], Is.EqualTo(4));
+            Assert.That(Grass(0)[1, 1], Is.InRange(63, 64));
 
             Revert(Result.RequestId);
             Assert.That(Grass(0), Is.EqualTo(before));
@@ -766,7 +798,7 @@ namespace UnityAiBridge.Editor.Tests
             Refused("were changed in the editor, such as by the user with a brush, while the command was calculating. Nothing was changed, and the change is kept.", ToolErrorCodes.WrongEditorState);
             Assert.That(EditorUtility.IsDirty(Load()), Is.True);
             Assert.That(File.ReadAllBytes(Island), Is.EqualTo(file));
-            Assert.That(Grass(0)[50, 50], Is.EqualTo(16), "Not the new grass.");
+            Assert.That(Grass(0)[50, 50], Is.EqualTo(255), "Not the new grass.");
             if (what == "grass")
             {
                 Assert.That(Grass(0)[10, 10], Is.EqualTo(3));
@@ -793,7 +825,7 @@ namespace UnityAiBridge.Editor.Tests
             Assert.That(Trees().All(t => World(t).X > 100), Is.True);
             Assert.That((int)Result.Data["grassCellsCleared"], Is.EqualTo(resolution * resolution / 2));
             var layer = Grass(0);
-            Assert.That((layer[10, 10], layer[10, resolution - 10]), Is.EqualTo((0, 16)));
+            Assert.That((layer[10, 10], layer[10, resolution - 10]), Is.EqualTo((0, 255)));
             Assert.That(Count(layer), Is.EqualTo(resolution * resolution / 2));
             Assert.That((Load().treePrototypes.Length, Load().detailPrototypes.Length), Is.EqualTo((1, 1)), "The kinds stay.");
             Assert.That(EditorUtility.IsDirty(Load()), Is.False);
@@ -902,6 +934,42 @@ namespace UnityAiBridge.Editor.Tests
             Assert.That((float)Result.Data["placed"][0]["slope"], Is.EqualTo(Vector3.Angle(Vector3.up, normal)).Within(0.01f));
             Assert.That(Mathf.Abs(Vector3.SignedAngle(Vector3.forward, Vector3.ProjectOnPlane(tilted.transform.forward, Vector3.up), Vector3.up)), Is.EqualTo(40).Within(15), "It keeps its heading, about.");
             Assert.That(tilted.transform.position.y, Is.EqualTo(upright.transform.position.y).Within(0.001f));
+        }
+
+        [UnityTest]
+        public IEnumerator A_child_stands_on_the_ground_whether_it_is_named_before_its_parent_or_after_it([Values(true, false)] bool childFirst)
+        {
+            yield return Small();
+            yield return Sculpt(Mountain);
+            var camp = Thing("Camp", 60, 300, 100);
+            var tent = Thing("Tent", 75, 310, 110);
+            tent.transform.SetParent(camp.transform);
+
+            yield return Ok("place_on_terrain", new { targets = childFirst ? new[] { "/Camp/Tent", "/Camp" } : new[] { "/Camp", "/Camp/Tent" }, alignToNormal = true });
+
+            foreach (var (go, x, z, index) in new[] { (camp, 60f, 100f, childFirst ? 1 : 0), (tent, 75f, 110f, childFirst ? 0 : 1) })
+            {
+                Assert.That(go.transform.position, Is.EqualTo(new Vector3(x, Find().SampleHeight(new Vector3(x, 0, z)), z)).Using(Near), go.name);
+                Assert.That(Vector3.Angle(go.transform.up, Load().GetInterpolatedNormal(x / Side, z / Side)), Is.LessThan(0.5f), go.name);
+                var placed = Result.Data["placed"][index];
+                Assert.That((string)placed["object"]["name"], Is.EqualTo(go.name), "In the order of the call.");
+                Assert.That((float)placed["to"]["y"], Is.EqualTo(go.transform.position.y).Within(0.001f));
+            }
+
+            Revert(Result.RequestId);
+            Assert.That(tent.transform.position, Is.EqualTo(new Vector3(75, 310, 110)).Using(Near));
+        }
+
+        [UnityTest]
+        public IEnumerator A_prefab_file_is_not_put_on_the_ground()
+        {
+            yield return Small();
+            var pine = Tree();
+            var file = File.ReadAllBytes(pine);
+
+            yield return Fails("place_on_terrain", new { targets = new[] { pine } }, "is an asset");
+
+            Assert.That(File.ReadAllBytes(pine), Is.EqualTo(file));
         }
 
         [UnityTest]

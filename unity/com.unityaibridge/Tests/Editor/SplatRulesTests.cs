@@ -294,6 +294,9 @@ namespace UnityAiBridge.Editor.Tests
             Assert.That(SplatRules.LayersProblem(Enumerable.Repeat(new TerrainLayerSpec { Diffuse = "a" }, 17).ToList()), Does.Contain("got 17"));
             Assert.That(SplatRules.LayersProblem(new List<TerrainLayerSpec> { null }), Is.EqualTo("Layer 0 is empty."));
             Assert.That(SplatRules.LayersProblem(new List<TerrainLayerSpec> { new TerrainLayerSpec { Diffuse = " " } }), Is.EqualTo("Layer 0: 'diffuse' is empty."));
+            Assert.That(SplatRules.LayersProblem(new List<TerrainLayerSpec> { new TerrainLayerSpec { Index = 0 }, new TerrainLayerSpec { Asset = "b" } }), Is.Null);
+            Assert.That(SplatRules.LayersProblem(new List<TerrainLayerSpec> { new TerrainLayerSpec { TileSize = 4 } }), Is.EqualTo("Layer 0 needs 'diffuse', 'index' or 'asset'."));
+            Assert.That(SplatRules.LayersProblem(new List<TerrainLayerSpec> { new TerrainLayerSpec { Index = 0, Asset = "b" } }), Does.Contain("not both"));
             Assert.That(SplatRules.LayersProblem(new List<TerrainLayerSpec> { new TerrainLayerSpec { Diffuse = "a" }, new TerrainLayerSpec { Diffuse = "a", TileSize = 0 } }), Does.StartWith("Layer 1: 'tileSize' must be above 0"));
         }
 

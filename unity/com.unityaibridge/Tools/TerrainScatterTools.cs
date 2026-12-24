@@ -229,10 +229,11 @@ namespace UnityAiBridge.Tools
         private const string Category = "Terrain";
         private const int MaxPrefabs = 20;
         private const int MaxPlaced = 1000;
-        private const int MaxGrassPerCell = 16;
         private const int WarnTrees = 20000;
         private const float MaxDensity = 10_000_000;
         private const long MaxCells = 64_000_000;
+        // Clearing holds the editor for as long as it works.
+        private const long MaxCleared = 32_000_000;
 
         [BridgeTool(
             "scatter_trees",
@@ -326,6 +327,7 @@ namespace UnityAiBridge.Tools
             }
 
             AddTreeWarnings(warnings, outcome, all.Length);
+            target.WarnOfOthers(warnings);
             ToolLog.Trace(
                 $"Terrain {target.Path} planted, request {context.RequestId}: seed {chosenSeed}, density {density}/ha, minDistance {minDistance}, {loaded.Count} prefabs, {outcome.Candidates} places tried, "
                 + $"{instances.Count} trees placed, rejected by rules {outcome.ByRules}, distance {outcome.ByDistance}, exclude {outcome.ByExclusion}, {present.Length} there before, "
@@ -352,7 +354,7 @@ namespace UnityAiBridge.Tools
             "Grows grass, flowers or small meshes on a terrain by the same rules as scatter_trees: height, slope, noise, painted layers and excluded rectangles. "
             + "Give a texture for grass that is drawn as flat pictures, or a prefab with a mesh for stones or bushes. The detail is a prototype of the terrain that is added once; "
             + "the cells of its layer inside of 'region' are written again, the other cells and the other details stay. 'density' is from above 0 to 1, how thick the grass stands where the rules apply in full. "
-            + "The answer has the seed and the number of cells with grass; with the same arguments, seed and ground the grass repeats. "
+            + "Thin grass stands in some of the cells, chosen by the seed. The answer has the seed and the number of cells with grass; with the same arguments, seed and ground the grass repeats. "
             + "When the user changes the terrain meanwhile, the command is refused and the work of the user stays.",
             Category = Category, Access = AccessLevel.AssetWrite, Modes = ToolModes.Edit, UsesUndo = false)]
         public static async Task<ScatteredDetails> ScatterDetails(
@@ -360,9 +362,9 @@ namespace UnityAiBridge.Tools
             [ToolParam(TerrainTools.TerrainText)] string terrain,
             [ToolParam("A texture (a path or guid) for grass, or a prefab with a mesh.")] string prefabOrTexture,
             [ToolParam("Where the grass may grow. Default: everywhere.")] TerrainScatterRules? rules = null,
-            [ToolParam("From above 0 to 1: how thick the grass stands where the rules apply in full, 1 is the thickest that Unity draws. Default: 0.5.")] float density = 0.5f,
+            [ToolParam("From above 0 to 1: how thick the grass stands where the rules apply in full, 1 is the most that a cell of the detail map can hold. Default: 0.5.")] float density = 0.5f,
             [ToolParam("Only this rectangle is planted, as far as the cells of the detail map reach; the rest stays. Default: the whole terrain.")] TerrainRegion? region = null,
-            [ToolParam("Decides the noise of the rules. Default: a random one, which is in the answer.")] int? seed = null)
+            [ToolParam("Decides the noise of the rules and the cells of thin grass. Default: a random one, which is in the answer.")] int? seed = null)
         {
             var target = TerrainAccess.FindEditable(context, terrain);
             var data = target.Data;
@@ -401,10 +403,12 @@ namespace UnityAiBridge.Tools
             var field = new ScatterField(surface, rules, chosenSeed, snapshot.Share);
             var position = target.Position;
             var size = target.Size;
+            // 255 or 16, by the scatter mode of the terrain.
+            var most = data.maxDetailScatterPerRes;
             var token = context.CancellationToken;
             context.ReportProgress(0.05f, "Calculating the grass");
             var watch = Stopwatch.StartNew();
-            var calculated = await Task.Run(() => ScatterSampler.DetailCounts(field, cells, detailResolution, position, size, density, MaxGrassPerCell, token), token);
+            var calculated = await Task.Run(() => ScatterSampler.DetailCounts(field, cells, detailResolution, position, size, density, most, chosenSeed, token), token);
             var calculationMs = watch.ElapsedMilliseconds;
 
             watch.Restart();
@@ -449,10 +453,15 @@ namespace UnityAiBridge.Tools
 
             if (calculated.Planted == 0)
             {
+                var outcome = isWritten ? "The grass that was in the region is gone. " : "The terrain was not changed. ";
                 warnings.Add(
-                    "No cell got any grass: no cell of the region has a height, a slope and a noise that the rules take, or all of it is in 'exclude'. "
-                    + (isWritten ? "The grass that was in the region is gone. " : "The terrain was not changed. ") + "Look at the relief of the terrain, then change the rules.");
+                    calculated.Reached > 0
+                        ? $"No cell got any grass: the rules take {calculated.Reached} cells, but with so low a 'density' not one of them was chosen. {outcome}Give a higher 'density' or a bigger region."
+                        : "No cell got any grass: no cell of the region has a height, a slope and a noise that the rules take, or all of it is in 'exclude'. "
+                          + outcome + "Look at the relief of the terrain, then change the rules.");
             }
+
+            target.WarnOfOthers(warnings);
 
             ToolLog.Trace(
                 $"Terrain {target.Path} grown with grass, request {context.RequestId}: seed {chosenSeed}, density {density}, {kind.Name}, prototype {layer} ({(there < 0 ? "new" : "there already")}), "
@@ -499,10 +508,10 @@ namespace UnityAiBridge.Tools
 
             AssetEditTools.SavePending(target.Path);
             var present = data.treeInstances;
-            var kept = trees ? present.Where(t => !Covers(region, target, t)).ToArray() : present;
+            var kept = trees ? Array.FindAll(present, t => !Covers(region, target, t)) : present;
             var removed = present.Length - kept.Length;
-            var grass = details ? GrassIn(data, region, target) : new GrassCells(null, new List<(int, int[,])>());
-            var cleared = grass.Layers.Count == 0 ? 0 : CountUnion(grass.Layers.Select(l => l.Counts).ToList());
+            var grass = details ? GrassIn(data, region, target) : new GrassCells(null, new List<(int, int[,])>(), 0);
+            var cleared = grass.Covered;
             var warnings = new List<string>();
             if (removed == 0 && grass.Layers.Count == 0)
             {
@@ -520,9 +529,10 @@ namespace UnityAiBridge.Tools
                         data.SetTreeInstances(kept, false);
                     }
 
-                    foreach (var (layer, counts) in grass.Layers)
+                    var nothing = grass.Layers.Count == 0 ? null : new int[grass.Cells!.Value.Rows, grass.Cells.Value.Columns];
+                    foreach (var (layer, _) in grass.Layers)
                     {
-                        data.SetDetailLayer(grass.Cells!.Value.Column, grass.Cells.Value.Row, layer, new int[counts.GetLength(0), counts.GetLength(1)]);
+                        data.SetDetailLayer(grass.Cells!.Value.Column, grass.Cells.Value.Row, layer, nothing);
                     }
 
                     AssetEditTools.Save(data, target.Path);
@@ -541,6 +551,7 @@ namespace UnityAiBridge.Tools
                 }
             }
 
+            target.WarnOfOthers(warnings);
             ToolLog.Trace(
                 $"Terrain {target.Path} cleared, request {context.RequestId}: region {(region == null ? "whole" : FormattableString.Invariant($"{region.X},{region.Z} {region.Width}x{region.Length}"))}, "
                 + $"{removed} trees removed, {kept.Length} left, {cleared} cells of {grass.Layers.Count} grass layers cleared.");
@@ -560,7 +571,7 @@ namespace UnityAiBridge.Tools
             "Puts objects of the open scenes on the ground: each object keeps its x and z, and its position goes to the surface of the terrain below it, plus 'offset' metres up. "
             + "With 'alignToNormal' the object is also tilted so that its up direction follows the ground, and keeps its heading as far as it can. "
             + "The terrain is the one that has the object over it; where two terrains overlap, the higher one. An object that is over no terrain stops the call, and nothing is moved. "
-            + "The pivot of the object is put on the ground, so an object whose pivot is in its middle needs an 'offset'. The move is one step of Undo.",
+            + "The pivot of the object is put on the ground, so an object whose pivot is in its middle needs an 'offset'. An object that is not named moves with its parent; one that is named gets its own place on the ground. The move is one step of Undo.",
             Category = Category)]
         public static PlacedOnTerrain PlaceOnTerrain(
             ToolContext context,
@@ -584,10 +595,12 @@ namespace UnityAiBridge.Tools
                 throw new ToolException(ToolErrorCodes.InvalidArguments, "The open scenes have no active terrain. Nothing was changed.", "create_terrain makes one.");
             }
 
+            terrains.ForEach(t => TerrainTarget.Sync(t.terrainData));
             var plans = new List<Placement>();
             foreach (var reference in targets)
             {
-                var go = SceneAccess.Editable(context, context.Objects.Resolve<GameObject>(reference), reference);
+                var go = context.Objects.Resolve<GameObject>(reference);
+                SceneAccess.RequireSceneObject(go, reference);
                 if (plans.Any(p => p.Go == go))
                 {
                     throw Invalid($"'{reference}' is given twice. Name each object once.");
@@ -601,7 +614,8 @@ namespace UnityAiBridge.Tools
                 plans.Add(Plan(go, reference, terrains, alignToNormal, offset));
             }
 
-            foreach (var plan in plans)
+            // Parents first: they take their children along.
+            foreach (var plan in plans.OrderBy(p => p.Go.transform.GetComponentsInParent<Transform>(true).Length))
             {
                 Undo.RecordObject(plan.Go.transform, "Place " + plan.Go.name);
                 plan.Go.transform.position = plan.To;
@@ -612,6 +626,8 @@ namespace UnityAiBridge.Tools
 
                 SceneAccess.MarkDirty(plan.Go);
             }
+
+            plans.ForEach(p => p.To = p.Go.transform.position);
 
             ToolLog.Trace(
                 $"Placed on terrain, request {context.RequestId}: {plans.Count} objects, alignToNormal {alignToNormal}, offset {offset.ToString(CultureInfo.InvariantCulture)}, "
@@ -854,55 +870,49 @@ namespace UnityAiBridge.Tools
         {
             var layers = new List<(int Layer, int[,] Counts)>();
             var resolution = data.detailResolution;
-            if (data.detailPrototypes.Length == 0 || resolution <= 0)
+            var kinds = data.detailPrototypes.Length;
+            // No cell lies in a small region, so there is no grass to clear in it.
+            var cells = kinds == 0 || resolution <= 0 ? null : SplatRules.FindCells(region, target.Position, target.Size, resolution);
+            if (cells == null)
             {
-                return new GrassCells(null, layers);
-            }
-
-            SampleRect? cells = new SampleRect(0, 0, resolution, resolution);
-            if (region != null)
-            {
-                try
-                {
-                    cells = SplatRules.Cells(region, target.Position, target.Size, resolution, "detail map");
-                }
-                catch (ToolException)
-                {
-                    // No cell lies in a small region, so there is no grass to clear in it.
-                    return new GrassCells(null, layers);
-                }
+                return new GrassCells(null, layers, 0);
             }
 
             var c = cells.Value;
-            for (var layer = 0; layer < data.detailPrototypes.Length; layer++)
+            if ((long)c.Columns * c.Rows * kinds > MaxCleared)
+            {
+                throw Invalid($"{c.Columns} x {c.Rows} cells of the detail map with {kinds} kinds of grass are too many for one call. Clear the terrain in parts, with 'region'.");
+            }
+
+            // The cells that have grass of any kind.
+            var covered = new bool[c.Rows, c.Columns];
+            var count = 0;
+            for (var layer = 0; layer < kinds; layer++)
             {
                 var counts = data.GetDetailLayer(c.Column, c.Row, c.Columns, c.Rows, layer);
-                if (counts.Cast<int>().Any(n => n != 0))
+                var isEmpty = true;
+                for (var row = 0; row < c.Rows; row++)
+                {
+                    for (var column = 0; column < c.Columns; column++)
+                    {
+                        if (counts[row, column] == 0)
+                        {
+                            continue;
+                        }
+
+                        isEmpty = false;
+                        count += covered[row, column] ? 0 : 1;
+                        covered[row, column] = true;
+                    }
+                }
+
+                if (!isEmpty)
                 {
                     layers.Add((layer, counts));
                 }
             }
 
-            return new GrassCells(c, layers);
-        }
-
-        // The cells that had grass of any kind.
-        private static int CountUnion(List<int[,]> layers)
-        {
-            var first = layers[0];
-            var count = 0;
-            for (var row = 0; row < first.GetLength(0); row++)
-            {
-                for (var column = 0; column < first.GetLength(1); column++)
-                {
-                    if (layers.Any(l => l[row, column] != 0))
-                    {
-                        count++;
-                    }
-                }
-            }
-
-            return count;
+            return new GrassCells(c, layers, count);
         }
 
         // ----- placing -----
@@ -1006,15 +1016,18 @@ namespace UnityAiBridge.Tools
 
         private sealed class GrassCells
         {
-            public GrassCells(SampleRect? cells, List<(int Layer, int[,] Counts)> layers)
+            public GrassCells(SampleRect? cells, List<(int Layer, int[,] Counts)> layers, int covered)
             {
                 Cells = cells;
                 Layers = layers;
+                Covered = covered;
             }
 
             public SampleRect? Cells { get; }
 
             public List<(int Layer, int[,] Counts)> Layers { get; }
+
+            public int Covered { get; }
         }
 
         /// <summary>The grass that scatter_details was asked for: a texture or a mesh prefab.</summary>

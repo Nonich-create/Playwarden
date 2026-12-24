@@ -688,6 +688,34 @@ namespace UnityAiBridge.Editor.Tests
             Assert.That(Handlers().Any(h => h.Target is TerrainWriter), Is.False);
         }
 
+        [UnityTest]
+        public IEnumerator Reload_right_after_the_save_leaves_the_new_relief()
+        {
+            yield return Small();
+            var before = All(Find());
+            var file = File.ReadAllBytes(Island);
+            TerrainWriter.BudgetMs = 0;
+
+            Start("sculpt_terrain", new { terrain = "/Island", operations = Hills(), seed = 1 });
+            var watch = Stopwatch.StartNew();
+            while (File.ReadAllBytes(Island).SequenceEqual(file))
+            {
+                Assert.That(watch.ElapsedMilliseconds, Is.LessThan(TimeoutMs), "Nothing is saved.");
+                yield return null;
+            }
+
+            var written = All(Find());
+            var writers = Handlers().Where(h => h.Target is TerrainWriter).ToList();
+            Assert.That(writers, Has.Count.EqualTo(1), "The writer waits for one more update.");
+            writers[0]();
+            yield return Finish();
+
+            Assert.That(_result.Ok, Is.True, _result.Error?.Message);
+            Assert.That(All(Find()), Is.EqualTo(written));
+            Assert.That(written.SequenceEqual(before), Is.False);
+            Assert.That(EditorUtility.IsDirty(Load()), Is.False, "The memory is as the file.");
+        }
+
         // ----- the editor stays alive -----
 
         [UnityTest]
