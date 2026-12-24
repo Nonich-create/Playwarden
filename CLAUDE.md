@@ -24,8 +24,10 @@ Unity AI Bridge: MCP-сервер (.NET 10) + пакет Unity + SDK инстр�
 | `Tools.InputSystem/` | `UnityAiBridge.Tools.InputSystem` | Sdk, Tools, Input System; собирается, только если пакет Input System установлен (`UAB_INPUT_SYSTEM`), и сообщает о себе через `InputBackends.Register` |
 | `Tools.UGui/` | `UnityAiBridge.Tools.UGui` | Sdk, Tools, uGUI, TextMeshPro и Input System, если он установлен (`UAB_INPUT_SYSTEM`); собирается, только если установлен `com.unity.ugui` (`UAB_UGUI`), и сообщает о себе через `RuntimeUi.Register`; UI Toolkit проверяет сама `Tools` |
 | `Tools.TestRunner/` | `UnityAiBridge.Tools.TestRunner` | Sdk, Tools и Unity Test Framework; собирается, только если он установлен (`UAB_TEST_FRAMEWORK`) |
+| `Tools.Navigation/` | `UnityAiBridge.Tools.Navigation` | Sdk, Tools и AI Navigation; собирается, только если установлен `com.unity.ai.navigation` (`UAB_AI_NAVIGATION`); в ней только `bake_navmesh` |
 | `Tests/Editor` | `UnityAiBridge.Editor.Tests` | `defineConstraints: UNITY_INCLUDE_TESTS` |
 | `Tests/Editor.UGui` | `UnityAiBridge.Tools.UGui.Tests` | тесты `Tools.UGui`; `defineConstraints: UAB_UGUI`; `UiTestBase` и `DispatcherHarness` из `Tests/Editor` |
+| `Tests/Editor.Navigation` | `UnityAiBridge.Tools.Navigation.Tests` | тесты `Tools.Navigation`; `defineConstraints: UNITY_INCLUDE_TESTS`, `UAB_AI_NAVIGATION` |
 | `Tests/Components` | `UnityAiBridge.TestComponents` | тестовые MonoBehaviour: редакторские скрипты Unity не принимает; разрешён `unsafe` |
 
 Правила:
@@ -69,12 +71,14 @@ Unity AI Bridge: MCP-сервер (.NET 10) + пакет Unity + SDK инстр�
 ```powershell
 dotnet test UnityAiBridge.sln
 dotnet format UnityAiBridge.sln --verify-no-changes
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/test-unity.ps1 -Platform EditMode [-Filter x] [-Windowed]
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/test-unity.ps1 -Platform EditMode [-Filter x] [-Windowed] [-Desktop N]
 dotnet test tests/UnityAiBridge.E2E
 ```
 
 `test-unity.ps1`: 0 — прошло, 1 — есть упавшие или без результата (inconclusive), 2 — не запустилось (ноль тестов тоже 2).
-Пропущенные код не меняют, скрипт выводит их с причинами. Логи и XML — в `artifacts/`.
+Пропущенные код не меняют, скрипт выводит их с причинами.
+`-Desktop N` открывает окна редактора на виртуальном рабочем столе Windows с номером N (с 1; 0, по умолчанию, — где решит Windows): это делает
+`Assets/Editor/TestDesktop.cs` тестового проекта по `UAB_TEST_DESKTOP`. Логи и XML — в `artifacts/`.
 E2E требует закрытого `unity/TestProject`, открывает окно Unity, в нём 33 теста, идёт около 5 мин. Прогон падает и тогда,
 когда Unity не закрылась сама. По окну Unity в это время не щёлкать. После убитого процесса Unity удалить `unity/TestProject/Temp`, иначе следующий запуск зависнет на окне восстановления.
 Открывать можно только `unity/TestProject`. Файлы `*.meta` хранить; удаляя файл, удалять и его `.meta`.
@@ -140,6 +144,9 @@ E2E требует закрытого `unity/TestProject`, открывает о
   и пишут в Undo, даже когда элемент идёт в префаб.
 - Отложенная перезагрузка скриптов (после тестов, создававших `.cs`) срабатывает при входе в Play Mode и срывает весь прогон. Тест Play Mode, который
   идёт после `ScriptCompilationTests`, сначала перезагружает домен сам в `[UnitySetUp]`: `UiPlayModeTests`.
+- Скрипт редактора в `unity/TestProject/Assets` обязан иметь свою asmdef: в `Assembly-CSharp-Editor` отложенная компиляция после тестов с `.cs` перезагружает домен при входе в Play Mode и срывает прогон.
+- `EnterPlayMode` тестового фреймворка снимает блокировку перезагрузки скриптов, которую держит раннер, и без перезагрузки домена её никто не возвращает: скрипт,
+  импортированный позже (`ScriptAttachTests`), перезагружал домен посреди прогона (`Unexpected assembly reload`). Её возвращает `ReloadLockKeeper`, только пока идёт прогон; проверяет `ReloadLockTests`.
 - `PanelSettings` в редакторе сам пишет тему `Assets/UI Toolkit/UnityThemes/UnityDefaultRuntimeTheme.tss`, когда в проекте нет ни одной: файлы, которые
   инструмент так создаёт, он сообщает журналу заранее (`PanelSettingsFactory`); тесты убирают `Assets/UI Toolkit` до и после себя.
 - Импортёр UXML и USS пишет ошибку в консоль при каждом импорте, а импорт USS заново импортирует UXML, который на него ссылается: ошибок бывает
@@ -155,6 +162,21 @@ E2E требует закрытого `unity/TestProject`, открывает о
 - Для выключенных элементов Unity не считает раскладку: их `RectTransform` под `LayoutGroup` хранит старое место (`outdated` в `get_ui_layout`).
 - `UnityEvent` в автосвойстве не сериализуется: `UnityEventTools` добавит слушатель только в памяти. Проверять по `SerializedObject`.
 - Процессы Unity останавливать только те, что запущены этой работой, по их id.
+- Материалы: ключевые слова и смешивание выводит из свойств `ShaderGUI.ValidateMaterial` (`SurfaceMapper.Validate`), руками их не ставить: сбросит. Эмиссию он выключает, пока
+  `globalIlluminationFlags` говорит `EmissiveIsBlack`. HDR-свойство (`_EmissionColor`) Unity в Linear не переводит: переводит `SurfaceMapper`.
+- URP при импорте `.mat` дописывает в него объект с версией и оставляет несохранённым: после создания и правки материала сохранить файл ещё раз и
+  проверить `UnsavedAssets` (`MaterialTools.Save`), иначе отмена сочтёт это чужой правкой.
+- URP рисует материал, вариант шейдера которого компилируется в этом же снимке, другим вариантом (без эмиссии): `SceneRenderer.Capture` рисует в URP и HDRP дважды.
+- Подходит ли шейдер конвейеру, решает `PipelineInfo`: `isSupported` и число подшейдеров обманывают, потому что у шейдеров URP в конце есть запасной, который рисует пурпурным.
+- Пакет не зависит от URP, в проекте тестов он есть, но конвейер по умолчанию Built-in. URP сам создаёт `Assets/UniversalRenderPipelineGlobalSettings.asset`, `Assets/DefaultVolumeProfile.asset` и
+  запись в `GraphicsSettings.asset` после каждой перезагрузки домена: они лежат в репозитории, не удалять. Тест включает URP через `TestPipeline.Use` и возвращает всё в `Dispose`
+  (URP меняет и `QualitySettings.antiAliasing`, и `lightsUseColorTemperature`).
+- Физику в редакторе двигать только в копии (`PhysicsSandbox`): сцена предпросмотра имеет свою `PhysicsScene`, скриптов в копии нет. `Physics.Simulate` в самой сцене ломает соединения
+  и портит состояние тел. `Physics.ContactEvent` общий для всех сцен и сообщает только о коллайдерах с `providesContacts`; о триггерах не сообщает. Из-за порядка тел тесная куча
+  в копии может лечь чуть иначе, чем в сцене: сверять на телах, которые не касаются друг друга.
+- `SkinnedMeshRenderer.BakeMesh(mesh, true)` даёт точки без масштаба объекта (как у `MeshFilter`), с `false` — с ним (`PhysicsToolsTests`).
+- Unity запекает свет всех открытых сцен вместе, кладёт данные у активной и меняет каждую сцену: `bake_lighting` берёт только одну. Сцену в конце ищет по пути
+  и сохраняет вместе с правками, сделанными во время запекания (`KeepOnUndo`). Без вести от Unity результат — только данные, записанные после начала.
 - Тестовый раннер (`Tools.TestRunner`): на отмену и на обрыв он не отвечает, после перезагрузки домена забывает слушателей. Конец прогона узнают по
   внутреннему `TestRunnerApi.IsRunActive`, а не по `RunFinished`: сцены возвращаются позже. Если домен перезагрузился посреди теста в игре, раннер бросает свою сцену
   `Assets/InitTestScene*` и `runInBackground`: их возвращает `TestRunTracker`. Прогон откатывает всё с текущей группы Undo, поэтому `Start` открывает новую.

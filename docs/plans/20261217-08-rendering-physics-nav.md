@@ -36,24 +36,25 @@ Claude может создать объекты, но не может сдела
 - `set_rigidbody(target, mode2D, mass, isKinematic, useGravity, constraints)`, `set_layer_collisions(pairs[]{a, b, collide}, mode2D)`
 - `physics_query(kind, origin, direction, size, distance, layers)`; `kind`: `ray`, `box`, `sphere`, `overlap`, `ray2D`, `overlap2D`
 - Ответ запроса: `hits[]{object, point, normal, distance}`
-- `simulate_physics(seconds, targets[], keep = false)`: `bodies[]{object, position, rotation, sleeping}`, `contacts[]{a, b, trigger}`; `seconds` от 0 до 30, `Modes = Edit`
+- `simulate_physics(seconds, targets[], limit)`: `bodies[]{object, position, rotation, sleeping, moved, speed, falling}`, `contacts[]{a, b, trigger, time}`; `seconds` от 0 до 30, `Modes = Edit`
+- `settle_physics(seconds, targets[], limit)` — та же симуляция, но объекты остаются там, где остановились (вместо `keep`: у инструмента один уровень доступа, а `ReadOnly` не может потребовать больший)
 - `bake_navmesh(surface, agentType, collect)`; `collect`: `all`, `volume`, `children`
 - `find_nav_path(from, to, agentType)`: `status, length, corners[]`; `status`: `complete`, `partial`, `invalid`, `startOffMesh`, `endOffMesh`
 - `set_nav_agent(target, values)`
 - Сборка: `UnityAiBridge.Tools.Navigation`, символ `UAB_AI_NAVIGATION`, в ней только `bake_navmesh`; тесты — `Tests/Editor.Navigation` с тем же ограничением
-- `ReadOnly`: `get_*`, `physics_query`, `simulate_physics` без `keep`, `find_nav_path`
+- `ReadOnly`: `get_*`, `physics_query`, `simulate_physics`, `find_nav_path`
 - `AssetWrite`: `create_material`, `set_material`, `bake_lighting`, `bake_navmesh`; `ProjectSettingsWrite`: `set_layer_collisions`; остальные — `SceneWrite`
 - Ошибки: `SHADER_PROPERTY_MISSING`, `WRONG_PIPELINE_SHADER`
 
 ### Decisions
 - **Понятные имена поверхности поверх свойств шейдера.** Одна команда работает в любом Render Pipeline, а точные свойства остаются доступны через `properties`.
 - **Неизвестное свойство шейдера — ошибка**, хотя Unity его молча игнорирует. Иначе агент считает материал настроенным.
-- **`simulate_physics` возвращает объекты назад**, пока не задан `keep`. Чаще нужно проверить, а не изменить сцену.
+- **`simulate_physics` не меняет сцену**, результат оставляет только `settle_physics`. Чаще нужно проверить, а не изменить сцену.
 - **HDRP поддержан только для материалов и определения конвейера.** Ни один из текущих проектов его не использует.
 
 ## Risks and open questions
 - Запекание света долгое. Оно идёт асинхронно с прогрессом и отменой через `Lightmapping.Cancel`.
-- Симуляция в редакторе двигает все тела сцены. Положения и скорости всех тел сохраняются и возвращаются.
+- Симуляция в самой сцене двигала бы все её тела. Поэтому `PhysicsSandbox` двигает копию физики в сцене предпросмотра, и возвращать нечего.
 - HDRP проверяется только вручную: пакета нет в тестовом проекте.
 
 ## Success criteria
@@ -80,13 +81,13 @@ Claude может создать объекты, но не может сдела
 - Create: `unity/com.unityaibridge/Tools/MaterialTools.cs`
 - Modify: `unity/TestProject/Packages/manifest.json` — `com.unity.render-pipelines.universal`
 
-- [ ] `PipelineInfo` определяет конвейер по `GraphicsSettings.currentRenderPipeline`, его шейдер и `Renderer2D`
-- [ ] `SurfaceMapper` переводит `surface` в свойства Standard, URP Lit/Unlit/Sprite и HDRP Lit, затем вызывает `ValidateMaterial`
-- [ ] `create_material` по занятому пути отклонять с `INVALID_ARGUMENTS`
-- [ ] шейдер чужого конвейера отклонять с `WRONG_PIPELINE_SHADER` и названием подходящего
-- [ ] `assign_material` меняет `sharedMaterials` нужного слота у списка объектов
-- [ ] write tests в Built-in и URP: прозрачность, эмиссия после повторной валидации, неизвестное свойство, чужой шейдер, занятый путь, нет копий материала
-- [ ] run tests - must pass before task 2
+- [x] `PipelineInfo` определяет конвейер по `GraphicsSettings.currentRenderPipeline`, его шейдер и `Renderer2D`
+- [x] `SurfaceMapper` переводит `surface` в свойства Standard, URP Lit/Unlit/Sprite и HDRP Lit, затем вызывает `ValidateMaterial`
+- [x] `create_material` по занятому пути отклонять с `ASSET_EXISTS`, как все инструменты ассетов (код появился после этого плана)
+- [x] шейдер чужого конвейера отклонять с `WRONG_PIPELINE_SHADER` и названием подходящего
+- [x] `assign_material` меняет `sharedMaterials` нужного слота у списка объектов
+- [x] write tests в Built-in и URP: прозрачность, эмиссия после повторной валидации, неизвестное свойство, чужой шейдер, занятый путь, нет копий материала
+- [x] run tests - must pass before task 2
 
 ### Task 2: Свет, окружение и камеры
 
@@ -97,14 +98,14 @@ Claude может создать объекты, но не может сдела
 **Files:**
 - Create: `unity/com.unityaibridge/Tools/LightingTools.cs`, `CameraTools.cs`
 
-- [ ] `set_light` и `set_camera` меняют существующий объект или создают новый, если `target` не задан
-- [ ] при `Renderer2D` `set_light` создаёт `Light2D`
-- [ ] `frame` подбирает положение камеры так, чтобы указанные объекты вошли в кадр
-- [ ] `set_environment` пишет `RenderSettings` активной сцены с отменой
-- [ ] `bake_lighting` копирует прежние данные освещения и запускает `BakeAsync`; `false` возвращает как `TOOL_FAILED`
-- [ ] исход брать из `bakeCompleted` и `bakeCancelled`; `Cancel` завершения вызывает `Lightmapping.Cancel`
-- [ ] write tests: новый свет, свет в 2D, 2D-камера, кадрирование трёх объектов, туман с отменой, отмена запекания
-- [ ] run tests - must pass before task 3
+- [x] `set_light` и `set_camera` меняют существующий объект или создают новый, если `target` не задан
+- [x] при `Renderer2D` `set_light` создаёт `Light2D`
+- [x] `frame` подбирает положение камеры так, чтобы указанные объекты вошли в кадр
+- [x] `set_environment` пишет `RenderSettings` активной сцены с отменой
+- [x] `bake_lighting` копирует прежние данные освещения и запускает `BakeAsync`; `false` возвращает как `TOOL_FAILED`
+- [x] исход брать из `bakeCompleted` и `bakeCancelled`; `Cancel` завершения вызывает `Lightmapping.Cancel`
+- [x] write tests: новый свет, свет в 2D, 2D-камера, кадрирование трёх объектов, туман с отменой, отмена запекания
+- [x] run tests - must pass before task 3
 
 ### Task 3: Физика
 
@@ -116,13 +117,13 @@ Claude может создать объекты, но не может сдела
 - Create: `unity/com.unityaibridge/Tools/PhysicsSupport/PhysicsSandbox.cs`
 - Create: `unity/com.unityaibridge/Tools/PhysicsTools.cs`
 
-- [ ] `add_collider` с `auto` выбирает форму по сетке или спрайту и сообщает выбор
-- [ ] `physics_query` вызывает `Physics.SyncTransforms` перед запросом и отдаёт объекты, точки, расстояния
-- [ ] `PhysicsSandbox` сохраняет все тела, шагает `Physics.Simulate` и `Physics2D.Simulate` и возвращает состояние при любом исходе
-- [ ] столкновения брать из `Physics.ContactEvent` и `GetContacts`, триггеры — из перекрытий; обратные вызовы скриптов на это время выключить
-- [ ] добавление 2D- и 3D-физики на один объект отклонять с пояснением
-- [ ] write tests: падение куба, `keep`, 2D-падение, триггер, луч мимо, исключение посреди симуляции, обе матрицы слоёв
-- [ ] run tests - must pass before task 4
+- [x] `add_collider` с `auto` выбирает форму по сетке или спрайту и сообщает выбор
+- [x] `physics_query` вызывает `Physics.SyncTransforms` перед запросом и отдаёт объекты, точки, расстояния
+- [x] `PhysicsSandbox` копирует тела, коллайдеры и соединения в сцену предпросмотра, шагает её `PhysicsScene` и `PhysicsScene2D`; сцена не меняется при любом исходе
+- [x] столкновения брать из `Physics.ContactEvent` и `GetContacts`, триггеры — из перекрытий; обратные вызовы скриптов на это время выключить
+- [x] добавление 2D- и 3D-физики на один объект отклонять с пояснением
+- [x] write tests: падение куба, `keep`, 2D-падение, триггер, луч мимо, исключение посреди симуляции, обе матрицы слоёв
+- [x] run tests - must pass before task 4
 
 ### Task 4: Навигация
 
@@ -135,12 +136,12 @@ Claude может создать объекты, но не может сдела
 - Create: `unity/com.unityaibridge/Tools/NavigationTools.cs`
 - Modify: `unity/TestProject/Packages/manifest.json` — `com.unity.ai.navigation`
 
-- [ ] `bake_navmesh` создаёт или обновляет `NavMeshSurface`, хранит данные ассетом рядом со сценой и сохраняет его GUID
-- [ ] перед запеканием сделать `Backup`, смену `navMeshData` записать в Undo
-- [ ] `find_nav_path` привязывает точки через `NavMesh.SamplePosition` и сообщает, если точка далеко от сетки
-- [ ] `set_nav_agent` добавляет и настраивает `NavMeshAgent`
-- [ ] write tests: прямой путь, стена, частичный путь, точка вне сетки, отмена запекания с ассетом и без него
-- [ ] run tests - must pass before task 5
+- [x] `bake_navmesh` создаёт или обновляет `NavMeshSurface`, хранит данные ассетом рядом со сценой и сохраняет его GUID
+- [x] перед запеканием сделать `Backup`, смену `navMeshData` записать в Undo
+- [x] `find_nav_path` привязывает точки через `NavMesh.SamplePosition` и сообщает, если точка далеко от сетки
+- [x] `set_nav_agent` добавляет и настраивает `NavMeshAgent`
+- [x] write tests: прямой путь, стена, частичный путь, точка вне сетки, отмена запекания с ассетом и без него
+- [x] run tests - must pass before task 5
 
 ### Task 5: Verify success criteria
 
@@ -148,8 +149,8 @@ Claude может создать объекты, но не может сдела
 
 **Model:** sonnet/medium — запускает проверки и исправляет то, что они покажут
 
-- [ ] run full test suite: `dotnet test UnityAiBridge.sln` и `tools/test-unity.ps1` для EditMode
-- [ ] run linter: `dotnet format UnityAiBridge.sln --verify-no-changes`
+- [x] run full test suite: `dotnet test UnityAiBridge.sln` и `tools/test-unity.ps1` для EditMode
+- [x] run linter: `dotnet format UnityAiBridge.sln --verify-no-changes`
 - [ ] check every statement in `## Success criteria` holds
 
 ### Task 6: Update documentation
@@ -161,5 +162,5 @@ Claude может создать объекты, но не может сдела
 **Files:**
 - Modify: `README.md`, `CHANGELOG.md`, `ROADMAP.md`, `docs/rendering.md`
 
-- [ ] добавить новые инструменты в каталог `README.md` с уровнем доступа и примером
-- [ ] описать `surface` и поддержку конвейеров в `docs/rendering.md`
+- [x] добавить новые инструменты в каталог `README.md` с уровнем доступа и примером
+- [x] описать `surface` и поддержку конвейеров в `docs/rendering.md`

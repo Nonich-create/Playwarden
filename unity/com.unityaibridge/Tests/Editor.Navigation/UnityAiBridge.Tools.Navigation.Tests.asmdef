@@ -1,0 +1,38 @@
+{
+  "name": "UnityAiBridge.Tools.Navigation.Tests",
+  "rootNamespace": "UnityAiBridge.Tools.Navigation.Tests",
+  "references": [
+    "UnityEngine.TestRunner",
+    "UnityEditor.TestRunner",
+    "UnityAiBridge.Protocol",
+    "UnityAiBridge.Sdk",
+    "UnityAiBridge.Editor",
+    "UnityAiBridge.Tools",
+    "UnityAiBridge.Tools.Navigation",
+    "UnityAiBridge.Editor.Tests",
+    "Unity.AI.Navigation"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "Newtonsoft.Json.dll",
+    "nunit.framework.dll"
+  ],
+  "autoReferenced": false,
+  "defineConstraints": [
+    "UNITY_INCLUDE_TESTS",
+    "UAB_AI_NAVIGATION"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.unity.ai.navigation",
+      "expression": "2.0.0",
+      "define": "UAB_AI_NAVIGATION"
+    }
+  ],
+  "noEngineReferences": false
+}

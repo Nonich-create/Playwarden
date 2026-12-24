@@ -139,6 +139,8 @@
 | `BUILD_TARGET_NOT_ACTIVE` | `build_player`: сборка делается только для активной платформы. Подсказка называет `switch_build_target` и предупреждает, что переимпорт проекта может идти десятки минут |
 | `UNITY_VERSION_NOT_INSTALLED` | `open_unity_project`, `restart_unity_editor`: в папках Unity Hub нет редактора версии из `ProjectVersion.txt`. Сервер ничего не скачивает и не открывает проект другой версией. Этот код ставит только сервер |
 | `BRIDGE_NOT_INSTALLED` | `open_unity_project`, `restart_unity_editor`: в `Packages/manifest.json` проекта нет пакета `com.unityaibridge` (и нет такой папки в `Packages/`), либо манифест не читается. Редактор не запускали. Этот код ставит только сервер |
+| `SHADER_PROPERTY_MISSING` | `create_material`, `set_material`: у шейдера нет такого свойства или ничего для слова из `surface`. Unity молча пропустила бы запись. Названы все такие имена и похожие на них; ничего не изменено |
+| `WRONG_PIPELINE_SHADER` | `create_material`: Render Pipeline проекта не рисует этот шейдер, объекты были бы пурпурными. Подсказка называет шейдер своего конвейера |
 
 Исключение — `EDITOR_NOT_CONNECTED` в ответе `get_operation` и `cancel_operation`: редактор не удалось спросить, и судьба
 команды неизвестна. Повторять её по этому ответу нельзя.
@@ -160,6 +162,8 @@
 `CLIP_READ_ONLY`, `AGENT_STOPPED`, `TESTS_ALREADY_RUNNING`, `PACKAGE_RESOLVE_FAILED`, `BUILD_TARGET_NOT_INSTALLED`, `BUILD_TARGET_NOT_ACTIVE`. Остальные ставит сам мост.
 
 Инструменты ландшафта добавляют к ним `TERRAIN_LIMIT_EXCEEDED`.
+
+Инструменты материалов добавляют `SHADER_PROPERTY_MISSING` и `WRONG_PIPELINE_SHADER`.
 
 ## Что видит агент
 

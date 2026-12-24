@@ -20,15 +20,22 @@ namespace UnityAiBridge.Editor.Tests
         [Test]
         public void Every_tool_that_a_text_of_the_package_names_exists()
         {
-            var assemblies = new[] { "UnityAiBridge.Tools", "UnityAiBridge.Tools.UGui", "UnityAiBridge.Tools.TestRunner", "UnityAiBridge.Editor" };
+            var assemblies = new[] { "UnityAiBridge.Tools", "UnityAiBridge.Tools.UGui", "UnityAiBridge.Tools.TestRunner", "UnityAiBridge.Editor", "UnityAiBridge.Tools.Navigation" };
             var known = new HashSet<string>(TypeCache.GetMethodsWithAttribute<BridgeToolAttribute>()
                 .Where(m => assemblies.Contains(m.Module.Assembly.GetName().Name))
                 .Select(m => ((BridgeToolAttribute)Attribute.GetCustomAttribute(m, typeof(BridgeToolAttribute))).Name)
                 .Concat(ToolsOfTheServer)
                 .Concat(OtherWords));
+
+            // bake_navmesh is there only with the optional package; texts that name it say that it needs the package.
+            if (!AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "Unity.AI.Navigation"))
+            {
+                known.Add("bake_navmesh");
+            }
+
             var root = Path.GetFullPath("Packages/com.unityaibridge");
 
-            var unknown = new[] { "Tools", "Tools.UGui", "Tools.TestRunner", "Editor", "Sdk" }
+            var unknown = new[] { "Tools", "Tools.UGui", "Tools.TestRunner", "Editor", "Sdk", "Tools.Navigation" }
                 .SelectMany(folder => Directory.GetFiles(Path.Combine(root, folder), "*.cs", SearchOption.AllDirectories))
                 .SelectMany(file => Regex.Matches(File.ReadAllText(file), @"\b[a-z]+(_[a-z]+)+\b").Cast<Match>().Select(m => Path.GetFileName(file) + ": " + m.Value))
                 .Where(found => !known.Contains(found.Substring(found.IndexOf(' ') + 1)))

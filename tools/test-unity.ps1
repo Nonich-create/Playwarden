@@ -12,6 +12,11 @@ Test name or regular expression, as in Unity's -testFilter.
 
 .PARAMETER Windowed
 Starts the editor with a window, for tests that take screenshots.
+
+.PARAMETER Desktop
+Number of the Windows virtual desktop (1-based) for the windows of the editor, so that windows the tests open
+do not appear on the desktop you work on. 0 (default) leaves them where Windows puts them.
+Done by Assets/Editor/TestDesktop.cs of the test project through UAB_TEST_DESKTOP.
 #>
 param(
     [Parameter(Mandatory = $true)]
@@ -19,6 +24,8 @@ param(
     [string]$Platform,
     [string]$Filter,
     [switch]$Windowed,
+    [ValidateRange(0, 64)]
+    [int]$Desktop = 0,
     [int]$TimeoutMinutes = 30
 )
 
@@ -59,7 +66,15 @@ $commandLine = ($arguments | ForEach-Object { if ($_ -match '[\s;&|]') { '"' + $
 
 Write-Host "Unity $version, $Platform tests"
 # Not Start-Process -Wait: it also waits for child processes, such as the licensing client.
-$process = Start-Process -FilePath $unity -ArgumentList $commandLine -PassThru
+# The editor inherits the environment of this process.
+$previousDesktop = $env:UAB_TEST_DESKTOP
+$env:UAB_TEST_DESKTOP = if ($Desktop -gt 0) { [string]$Desktop } else { $null }
+try {
+    $process = Start-Process -FilePath $unity -ArgumentList $commandLine -PassThru
+}
+finally {
+    $env:UAB_TEST_DESKTOP = $previousDesktop
+}
 $null = $process.Handle # without this ExitCode stays empty
 if (-not $process.WaitForExit($TimeoutMinutes * 60000)) {
     $process.Kill()

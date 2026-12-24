@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
 
 namespace UnityAiBridge.Tools
@@ -47,6 +48,12 @@ namespace UnityAiBridge.Tools
                 Canvas.ForceUpdateCanvases();
                 camera.targetTexture = texture;
                 camera.Render();
+                if (GraphicsSettings.currentRenderPipeline != null)
+                {
+                    // URP draws a material whose shader variant is compiled during this very picture with another variant, such as one without emission.
+                    camera.Render();
+                }
+
                 return ReadPixels(texture);
             }
             finally

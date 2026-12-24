@@ -82,6 +82,10 @@ namespace UnityAiBridge.Protocol
         // Starting the editor. Only the server gives them.
         public const string UnityVersionNotInstalled = "UNITY_VERSION_NOT_INSTALLED";
         public const string BridgeNotInstalled = "BRIDGE_NOT_INSTALLED";
+
+        // Rendering, physics and navigation.
+        public const string ShaderPropertyMissing = "SHADER_PROPERTY_MISSING";
+        public const string WrongPipelineShader = "WRONG_PIPELINE_SHADER";
     }
 
     public enum EditorState

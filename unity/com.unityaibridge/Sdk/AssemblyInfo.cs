@@ -7,3 +7,4 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("UnityAiBridge.Tools.TestRunner")]
 [assembly: InternalsVisibleTo("UnityAiBridge.Editor.Tests")]
 [assembly: InternalsVisibleTo("UnityAiBridge.Tools.UGui.Tests")]
+[assembly: InternalsVisibleTo("UnityAiBridge.Tools.Navigation.Tests")]

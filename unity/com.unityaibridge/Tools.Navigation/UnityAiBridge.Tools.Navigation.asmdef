@@ -1,0 +1,30 @@
+{
+  "name": "UnityAiBridge.Tools.Navigation",
+  "rootNamespace": "UnityAiBridge.Tools.Navigation",
+  "references": [
+    "UnityAiBridge.Sdk",
+    "UnityAiBridge.Tools",
+    "Unity.AI.Navigation"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "Newtonsoft.Json.dll"
+  ],
+  "autoReferenced": false,
+  "defineConstraints": [
+    "UAB_AI_NAVIGATION"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.unity.ai.navigation",
+      "expression": "2.0.0",
+      "define": "UAB_AI_NAVIGATION"
+    }
+  ],
+  "noEngineReferences": false
+}

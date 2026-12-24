@@ -126,7 +126,8 @@ namespace UnityAiBridge.Tools.UGui.Tests
 
             var layout = Layout("/UI");
             Assert.That(InFrame(layout, "/UI/Frame/Box"), Is.EqualTo(InFrame(layout, "/UI/Frame/Twin")));
-            Assert.That(InFrame(layout, "/UI/Frame/Box"), Is.EqualTo(new RectInt(1000 - 10 - 50, 15, 50, 60)));
+            // The frame and the element are rounded to pixels each: when the frame stands at half a pixel, the difference may be one more.
+            AssertSame(InFrame(layout, "/UI/Frame/Box"), new RectInt(1000 - 10 - 50, 15, 50, 60));
         }
 
         [Test]
@@ -136,7 +137,7 @@ namespace UnityAiBridge.Tools.UGui.Tests
 
             Set("/UI/Frame/Box", new { anchor = "stretch", offset = new { left = 10, top = 20, right = 30, bottom = 40 } }, out _);
 
-            Assert.That(InFrame(Layout("/UI"), "/UI/Frame/Box"), Is.EqualTo(new RectInt(10, 40, 1000 - 10 - 30, 600 - 20 - 40)));
+            AssertSame(InFrame(Layout("/UI"), "/UI/Frame/Box"), new RectInt(10, 40, 1000 - 10 - 30, 600 - 20 - 40));
         }
 
         [Test]

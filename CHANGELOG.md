@@ -4,6 +4,16 @@
 
 ## [Не выпущено]
 
+### Добавлено (материалы, свет, камеры, физика, навигация)
+- План `docs/plans/20261217-08-rendering-physics-nav.md`, [docs/rendering.md](docs/rendering.md).
+- Материалы: `get_render_pipeline`, `get_shader_properties`, `create_material`, `set_material`, `assign_material`; одни слова `surface` для Built-in, URP и HDRP
+  (HDRP не проверен). Ошибки `SHADER_PROPERTY_MISSING` и `WRONG_PIPELINE_SHADER`.
+- Свет и камеры: `set_light` (в том числе `Light2D` при `Renderer2D`), `set_environment`, `bake_lighting`, `set_camera` (с кадрированием объектов).
+- Физика: `add_collider`, `set_rigidbody`, `set_layer_collisions`, `physics_query`, `simulate_physics` (сцена не меняется), `settle_physics`.
+- Навигация: `find_nav_path`, `set_nav_agent` и `bake_navmesh` (отдельная сборка, нужен `com.unity.ai.navigation`).
+- `package.json` объявляет модули `com.unity.modules.ai` и `com.unity.modules.physics2d`.
+- `tools/test-unity.ps1 -Desktop <номер>`: окна редактора открываются на указанном виртуальном рабочем столе Windows.
+
 ### Добавлено (ландшафт)
 - Ландшафт (план `docs/plans/20261217-09-terrain.md`, [docs/terrain.md](docs/terrain.md)): `create_terrain`, `sculpt_terrain`, `set_terrain_layers`, `paint_terrain`,
   `scatter_trees`, `scatter_details`, `clear_vegetation`, `place_on_terrain`, `get_terrain_info`, `analyze_terrain`, `sample_terrain`; один seed даёт один результат.

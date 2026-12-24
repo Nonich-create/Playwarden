@@ -53,5 +53,9 @@ namespace UnityAiBridge.Sdk
         // Builds.
         public const string BuildTargetNotInstalled = "BUILD_TARGET_NOT_INSTALLED";
         public const string BuildTargetNotActive = "BUILD_TARGET_NOT_ACTIVE";
+
+        // Rendering, physics and navigation.
+        public const string ShaderPropertyMissing = "SHADER_PROPERTY_MISSING";
+        public const string WrongPipelineShader = "WRONG_PIPELINE_SHADER";
     }
 }

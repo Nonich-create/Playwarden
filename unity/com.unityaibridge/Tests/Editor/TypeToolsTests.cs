@@ -56,7 +56,8 @@ namespace UnityAiBridge.Editor.Tests
         [Test]
         public void Classes_of_unity_are_left_out_unless_they_are_asked_for()
         {
-            Assert.That(TypeTools.FindTypes("Rigidbody").Total, Is.Zero);
+            // The bridge itself is a package of this project, and its results have such names too (RigidbodyResult).
+            Assert.That(TypeTools.FindTypes("Rigidbody").Types.Select(t => t.FullName), Has.None.StartsWith("UnityEngine."));
             Assert.That(TypeTools.FindTypes("Rigidbody", includeEngine: true).Types.Select(t => t.FullName), Does.Contain("UnityEngine.Rigidbody"));
         }
 

@@ -41,7 +41,8 @@
 - Протокол версии 2: сервер и пакет обновляйте вместе. Пара разных версий получает `PROTOCOL_MISMATCH` с подсказкой, что обновить.
 - Окно в светлой теме редактора и мост, установленный из git (не по пути `file:`), не проверены.
 - Проверено только на Windows и Unity 6000.3.10f1. macOS и Linux не проверялись.
-- Не проверено: проект с Render Pipeline, перекомпиляция в большом проекте, отмена при нескольких открытых
+- Материалы, свет и физика: URP проверен только в тестовом проекте, HDRP не проверен. См. [docs/rendering.md](docs/rendering.md).
+- Не проверено: настоящий проект с Render Pipeline, перекомпиляция в большом проекте, отмена при нескольких открытых
   сценах, полностью заполненный диск, снимок Game View при холодном кэше шейдеров.
 - Если в консоли Unity включена Error Pause, игра останавливается на первой ошибке. Ответ `enter_play_mode` сообщает о паузе;
   снимает её `resume_game`, по кадрам ведёт `step_frames`.
@@ -143,6 +144,11 @@ Claude Code во всех папках. Тогда сессия вне прое�
 
 Клиенты на протоколе MCP 2026-07-28 получают изменения списка инструментов только после `subscriptions/listen`.
 Новый инструмент проекта появляется после `recompile`; клиенту без подписки может понадобиться новая сессия.
+
+## Скилл для Claude Code
+
+В `skills/unity-ai-bridge` лежит скилл: с чего начать, сценарии, какой инструмент когда брать, частые ошибки и что делать только с согласия пользователя.
+Скопируйте папку в `<проект>/.claude/skills/` или в `~/.claude/skills/`. Подробнее — [skills/unity-ai-bridge/README.md](skills/unity-ai-bridge/README.md).
 
 ## Что видит агент
 
@@ -255,6 +261,15 @@ Claude Code во всех папках. Тогда сессия вне прое�
 `place_on_terrain` (`SceneWrite`), `get_terrain_info`, `analyze_terrain`, `sample_terrain` (`ReadOnly`). Тот же seed даёт тот же рельеф и лес; файл данных возвращает `undo_operation`.
 Пример: `create_terrain`, `sculpt_terrain` (гора, площадка), `set_terrain_layers`, `paint_terrain` (трава на пологом, камень на крутом), `scatter_trees`, `analyze_terrain`.
 
+Материалы, свет, камеры, физика и навигация (категории `Rendering`, `Physics`, `Navigation`; доступ в скобках; подробности — [docs/rendering.md](docs/rendering.md)):
+
+- материалы: `get_render_pipeline`, `get_shader_properties` (`ReadOnly`), `create_material`, `set_material` (`AssetWrite`), `assign_material` (`SceneWrite`);
+- свет и камеры: `set_light`, `set_environment`, `set_camera` (`SceneWrite`), `bake_lighting` (`AssetWrite`);
+- физика: `add_collider`, `set_rigidbody`, `settle_physics` (`SceneWrite`), `physics_query`, `simulate_physics` (`ReadOnly`), `set_layer_collisions` (`ProjectSettingsWrite`);
+- навигация: `bake_navmesh` (`AssetWrite`, только с пакетом `com.unity.ai.navigation`), `find_nav_path` (`ReadOnly`), `set_nav_agent` (`SceneWrite`).
+
+Пример: `create_material` с `surface`, `assign_material`, `add_collider`, `set_rigidbody`, `simulate_physics`, `bake_navmesh`, `find_nav_path`.
+
 Свои инструменты: [docs/custom-tools.md](docs/custom-tools.md).
 
 ## Файлы и журналы
@@ -285,12 +300,12 @@ dotnet test tests/UnityAiBridge.E2E
   Пропущенные тесты скрипт выводит с причинами, код они не меняют. Логи и XML — в `artifacts/`.
 - `-Windowed` запускает редактор с окном. Для полного прогона он не нужен: два теста снимков пропускаются, если открыто
   окно Scene или Game.
-- `tests/UnityAiBridge.E2E` не входит в решение. Нужен закрытый `unity/TestProject`. Это 33 теста, они идут
+- `tests/UnityAiBridge.E2E` не входит в решение. Нужен закрытый `unity/TestProject`. Это 48 тестов, они идут
   около 5 минут. Прогон падает и тогда, когда Unity не закрылась сама. Тесты открывают окно Unity и могут ненадолго
   увести фокус на рабочий стол. Не щёлкайте по окну Unity, пока они идут: иначе упадёт проверка ответа без фокуса. Картинки — `artifacts/e2e-*.png`.
 - PlayMode-тестов нет: игру проверяют сквозные тесты, в том числе без перезагрузки домена.
 - Нужна лицензия Unity: войдите в Unity Hub.
 
 Документация: [docs/architecture.md](docs/architecture.md), [docs/protocol.md](docs/protocol.md), [docs/undo-and-checkpoints.md](docs/undo-and-checkpoints.md),
-[docs/custom-tools.md](docs/custom-tools.md), [docs/adr/0001-transport-and-topology.md](docs/adr/0001-transport-and-topology.md).
+[docs/custom-tools.md](docs/custom-tools.md), [docs/rendering.md](docs/rendering.md), [docs/adr/0001-transport-and-topology.md](docs/adr/0001-transport-and-topology.md).
 Для разработчиков и агентов: [CLAUDE.md](CLAUDE.md).

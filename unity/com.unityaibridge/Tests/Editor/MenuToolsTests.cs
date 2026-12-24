@@ -100,6 +100,12 @@ namespace UnityAiBridge.Editor.Tests
         {
             Ok("list_menu_items", new { limit = 500 }, out var data);
             var paths = data["items"].Select(i => (string)i["path"]).ToList();
+            // With the menus of URP there are more than one page of them.
+            while ((string)data["nextCursor"] != null)
+            {
+                Ok("list_menu_items", new { limit = 500, cursor = (string)data["nextCursor"] }, out data);
+                paths.AddRange(data["items"].Select(i => (string)i["path"]));
+            }
 
             Assert.That(paths, Does.Contain("File/New Scene").And.Contain("GameObject/Create Empty").And.Contain("Window/General/Console"));
 
