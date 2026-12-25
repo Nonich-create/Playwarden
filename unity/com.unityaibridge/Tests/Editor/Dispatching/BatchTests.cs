@@ -448,7 +448,7 @@ namespace UnityAiBridge.Editor.Tests.Dispatching
             Assert.That(registry.Tools.Where(t => !t.AllowInBatch && t.Method.DeclaringType!.Assembly.GetName().Name.StartsWith("UnityAiBridge.") && !t.Method.DeclaringType.Assembly.GetName().Name.Contains("Tests")).Select(t => t.Name), Is.EqualTo(new[]
             {
                 "attach_script", "bake_lighting", "build_player", "capture_sequence", "capture_ui", "change_packages", "click_ui", "create_checkpoint", "enter_play_mode", "exit_play_mode", "get_compile_references", "get_game_screenshot",
-                "get_performance_summary", "get_profiler_hotspots", "import_tmp_resources", "quit_editor", "recompile", "restore_checkpoint", "run_compiled_code", "run_tests", "simulate_input", "step_frames", "switch_build_target", "undo_operation", "wait_game_time", "wait_until"
+                "get_performance_summary", "get_profiler_hotspots", "import_tmp_resources", "quit_editor", "recompile", "restore_checkpoint", "run_compiled_code", "run_tests", "simulate_input", "step_frames", "switch_build_target", "undo_operation", "wait_game_time", "wait_until", "watch_values"
             }));
 
             // Whoever adds a place has to declare its tool and to correct the number.
@@ -456,7 +456,7 @@ namespace UnityAiBridge.Editor.Tests.Dispatching
             var places = new[] { "Tools", "Tools.UGui", "Tools.InputSystem", "Tools.TestRunner", "Editor", "Tools.Navigation" }
                 .SelectMany(folder => Directory.GetFiles(Path.Combine(root, folder), "*.cs", SearchOption.AllDirectories))
                 .Sum(file => Regex.Matches(File.ReadAllText(file), @"ToolResult\.CompleteWhen<\w+>\(").Count);
-            Assert.That(places, Is.EqualTo(21));
+            Assert.That(places, Is.EqualTo(22));
         }
 
         [Test]

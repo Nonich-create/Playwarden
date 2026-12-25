@@ -25,6 +25,7 @@ namespace UnityAiBridge.Editor.Tests.History
     /// A checkpoint with an older version of a script is restored by the real editor, which compiles it and reloads the domain:
     /// only the files and SessionState connect the parts of the test.
     /// </summary>
+    [Category("Slow")]
     public class CheckpointCompilationTests
     {
         private const string Folder = "Assets/AiBridgeCheckpointCompileTests";

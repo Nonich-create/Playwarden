@@ -1,5 +1,7 @@
 using System;
+using System.Linq;
 using NUnit.Framework;
+using UnityAiBridge.Tools;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -75,6 +77,18 @@ namespace UnityAiBridge.Editor.Tests
             GraphicsSettings.useScriptableRenderPipelineBatching = _oldBatching;
             GraphicsSettings.lightsUseLinearIntensity = _oldLinearIntensity;
             GraphicsSettings.lightsUseColorTemperature = _oldColorTemperature;
+
+            // The settings are as in their files again: a test after this one must not take them for unsaved work of the user.
+            foreach (var file in new[] { "ProjectSettings/QualitySettings.asset", "ProjectSettings/GraphicsSettings.asset" })
+            {
+                if (!SettingsSections.Differs(file))
+                {
+                    foreach (var live in AssetDatabase.LoadAllAssetsAtPath(file).Where(o => o != null))
+                    {
+                        EditorUtility.ClearDirty(live);
+                    }
+                }
+            }
         }
 
         private static Type TypeOf(string name)

@@ -23,6 +23,7 @@ using UnityEngine.TestTools;
 namespace UnityAiBridge.Editor.Tests.History
 {
     /// <summary>The checkpoint tools in the open project, through the real dispatcher.</summary>
+    [Category("Slow")]
     public class CheckpointToolsTests
     {
         private const string PrefsKey = "UnityAiBridge.tests.checkpoints";

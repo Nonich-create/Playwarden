@@ -19,6 +19,7 @@ using UnityEngine.SceneManagement;
 
 namespace UnityAiBridge.Editor.Tests
 {
+    [Category("Slow")]
     public class SceneManagementToolsTests
     {
         private const string PrefsKey = "UnityAiBridge.tests.scenemanagement";

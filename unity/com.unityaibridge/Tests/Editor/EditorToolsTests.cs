@@ -473,6 +473,19 @@ namespace UnityAiBridge.Editor.Tests
             Assert.That(used.Except(package.dependencies.Select(d => d.name)), Is.Empty);
         }
 
+        // ----- the test harness -----
+
+        [Test]
+        public void Script_attach_and_compilation_tests_are_left_out_of_a_quick_run_together()
+        {
+            // tools/test-unity.ps1 -Quick leaves out the category Slow; one of these two without the other can break a run.
+            foreach (var fixture in new[] { typeof(ScriptAttachTests), typeof(ScriptCompilationTests) })
+            {
+                var categories = fixture.GetCustomAttributes(typeof(CategoryAttribute), true).Cast<CategoryAttribute>().Select(c => c.Name);
+                Assert.That(categories, Does.Contain("Slow"), fixture.Name);
+            }
+        }
+
         // ----- pictures -----
 
         [TestCase(ScreenshotView.Scene, null, 45f, 30f, 63, "maxSize")]

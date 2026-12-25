@@ -246,6 +246,13 @@ namespace UnityAiBridge.Tools
             if (old.Replace("\r\n", "\n") != text)
             {
                 FileSwap.Write(full, new System.Text.UTF8Encoding(false).GetBytes(old.Contains("\r\n") ? text.Replace("\n", "\r\n") : text));
+
+                // Otherwise Unity reads the player settings from the changed file at the next change of them, and that change is lost
+                // (seen with the color space). Only this section: importing AudioManager writes an assert to the console.
+                if (section.Name == "Player")
+                {
+                    AssetDatabase.ImportAsset(section.File);
+                }
             }
 
             SettingsFiles.Remember(section.File);

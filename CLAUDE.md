@@ -71,14 +71,24 @@ Unity AI Bridge: MCP-сервер (.NET 10) + пакет Unity + SDK инстр�
 ```powershell
 dotnet test UnityAiBridge.sln
 dotnet format UnityAiBridge.sln --verify-no-changes
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/test-unity.ps1 -Platform EditMode [-Filter x] [-Windowed] [-Desktop N]
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/test-unity.ps1 -Platform EditMode [-Filter x] [-Quick] [-Windowed] [-Desktop N]
 dotnet test tests/UnityAiBridge.E2E
 ```
 
 `test-unity.ps1`: 0 — прошло, 1 — есть упавшие или без результата (inconclusive), 2 — не запустилось (ноль тестов тоже 2).
 Пропущенные код не меняют, скрипт выводит их с причинами.
-`-Desktop N` открывает окна редактора на виртуальном рабочем столе Windows с номером N (с 1; 0, по умолчанию, — где решит Windows): это делает
-`Assets/Editor/TestDesktop.cs` тестового проекта по `UAB_TEST_DESKTOP`. Логи и XML — в `artifacts/`.
+`-Quick` пропускает категорию `Slow` (`-testCategory "!Slow"`; тесты `[Explicit]` фильтр-исключение не запускает сам), около 7 мин против 17, с `-Filter` — пересечение. Он для проверки по ходу работы,
+в конце задачи нужен полный прогон: часть тестов ломается только вместе с медленными. Категорию `[Category("Slow")]` получают классы, которые идут дольше 15 с,
+пишут `.cs` или запускают компиляцию; `ScriptAttachTests` и `ScriptCompilationTests` — обе (проверяет `EditorToolsTests`).
+`-Desktop N` открывает окна редактора на виртуальном рабочем столе Windows с номером N (с 1; 0 — где решит Windows). Без параметра номер берётся из
+переменной `UAB_TEST_DESKTOP` (можно задать для машины или пользователя), заданный `-Desktop` её перекрывает. Окна переносит
+`Assets/Editor/TestDesktop.cs` тестового проекта, только при `UAB_TEST_RUN=1` (ставят скрипт и E2E): проект, открытый вручную, не трогается.
+`UAB_TEST_DESKTOP_LOG=<файл>` пишет, что сделано с каждым окном. Логи и XML — в `artifacts/`; после неудачного прогона (скрипт и E2E) копии журнала
+(у скрипта и XML) остаются в `artifacts/failed/<yyyyMMdd-HHmmss>-<EditMode|PlayMode|E2E>/`, хранится 10 последних. Журнал может содержать токен Unity Hub: не публиковать.
+Копию E2E делает `FailedRunFramework` (`tests/UnityAiBridge.E2E/FailedRunLog.cs`, `[assembly: TestFramework]`): фикстура итога тестов не знает. Путь он пишет
+диагностическим сообщением xunit (`xunit.runner.json`): вывод консоли тестов `dotnet test` не показывает.
+Полный прогон и E2E оставляют `unity/TestProject/Assets/Resources/PerformanceTestRun*.json` и изменённые `unity/TestProject/ProjectSettings`: перед коммитом
+удалить файлы вместе с `.meta` и папкой `Resources` и вернуть настройки (`git checkout -- unity/TestProject/ProjectSettings`, если в них нет своих правок).
 E2E требует закрытого `unity/TestProject`, открывает окно Unity, в нём 48 тестов, идёт около 6 мин. Прогон падает и тогда,
 когда Unity не закрылась сама. По окну Unity в это время не щёлкать. После убитого процесса Unity удалить `unity/TestProject/Temp`, иначе следующий запуск зависнет на окне восстановления.
 Открывать можно только `unity/TestProject`. Файлы `*.meta` хранить; удаляя файл, удалять и его `.meta`.
@@ -103,6 +113,8 @@ E2E требует закрытого `unity/TestProject`, открывает о
 - Тест Play Mode: `yield return new EnterPlayMode(false)` принимается, только если он в методе самого теста, не во вложенном
   `IEnumerator`. Домен при этом не перезагружается (`EditorSettings.enterPlayModeOptions`, возвращается в `[UnityTearDown]`).
   Кадр в игре считают по `Time.frameCount` в `EditorApplication.update`, а не по опросу раз в 100 мс: `StepDriver`, `FrameWatcher`.
+  Поля игры каждый кадр читает `WatchedSource` (`simulate_input`, `watch_values`); собранное ими лежит в статических полях по `requestId`, в `state` — только id:
+  перезагрузка домена теряет запись, и `TryComplete` отвечает `TOOL_FAILED`. Это исключение из правила долгих операций: строки снимают каждые 20 мс.
 - Пространство имён сборки ввода — `UnityAiBridge.Tools.InputBackend`: `…InputSystem` закрыло бы класс `InputSystem`.
 - Ввод в игре: между нажатием и отпусканием нужен кадр; следующее событие ставить, когда обработано прежнее (`InputSystem.onEvent`).
   Из кода редактора `isPressed` читает не игровой буфер: в тестах ввод читает `InputProbe` в `Update`.
@@ -192,7 +204,8 @@ E2E требует закрытого `unity/TestProject`, открывает о
 - Файлы `ProjectSettings/*.asset` Unity пишет сам только при закрытии, а `AssetDatabase.SaveAssetIfDirty` их не пишет. `SettingsSections.Save` пишет их через копии из
   `InternalEditorUtility.LoadSerializedFileAndForget` (объекты из `LoadAllAssetsAtPath` Unity писать отказывается) и уничтожает копии, иначе в редакторе остаётся второй
   менеджер того же вида. После записи `ClearDirty`: иначе `undo_operation` принимает объекты за несохранённую работу пользователя. Файл, изменённый на диске, редактор перечитывает при `AssetDatabase.Refresh` и
-  `ImportAsset`, даже поверх несохранённых правок: перед записью — `SettingsFiles.RequireCurrent`. Без Refresh файл, возвращённый из копии, он не перечитывает: `SettingsMemory.Reload` (вызывает `FileBackupService.Restore`) копирует его в объекты. Тесты настроек сверяют файлы по байтам и возвращают их в `TearDown`;
+  `ImportAsset`, даже поверх несохранённых правок: перед записью — `SettingsFiles.RequireCurrent`. Без Refresh файл, возвращённый из копии, он не перечитывает: `SettingsMemory.Reload` (вызывает `FileBackupService.Restore`) копирует его в объекты. Раздел Player `SettingsSections.Save` после записи импортирует (`ImportAsset`): иначе при следующей правке PlayerSettings Unity перечитывает
+  записанный файл и теряет её (цветовое пространство); файл в этот миг совпадает с памятью, так что импорт ничего не теряет. Файл, возвращённый из копии, `SettingsMemory.Reload` импортирует так же. Другие разделы не импортировать. Тесты настроек сверяют файлы по байтам и возвращают их в `TearDown`;
   перечитывать в тесте `AudioManager` не нужно: Unity пишет в журнал ассерт (`ADTM`), и тест падает.
 - Пакеты (`PackageTools`): `Client.AddAndRemove` может обрушить компиляцию, поэтому перед ним копии `manifest.json` и `packages-lock.json` для возврата лежат в `Library/UnityAiBridge/PackageChanges`
   (копии для `undo_operation` — в журнале), и запрос `Request` Unity теряется вместе с доменом. Итог читают по самим файлам (`PackageFiles`), а не по запросу; тишина редактора
@@ -218,6 +231,8 @@ E2E требует закрытого `unity/TestProject`, открывает о
   с мостом в манифесте; процесс не завершает никогда, а его `-logFile` отдельный: из журнала наружу выходят лишь строки `error CS` (`EditorLog.ReadCompileErrors`), остальное — токен Unity
   Hub и лицензия. Тесты не запускают Unity: процесс играет `FakeStarter`, редактор — `FakeEditor`. `quit_editor` выходит через `EditorApplication.update` после ответа
   (`EditorExit`, срок в `SessionState`), перед выходом проверяет всё снова и отменяется Emergency Stop (`AgentSignals.Stopped`). Выход редактора в тестах — `EditorExit.Exit`.
+- `instanceId` — хэш пути проекта: у перезапущенного редактора он тот же, различает их `pid`. `EditorConnection.Select` того же id с другим процессом забывает, что прежний закрыт,
+  иначе ожидание сразу получает старый отказ.
 - Журнал команд хранит историю изменений: следующая изменяющая команда ждёт, пока закрыта запись предыдущей (`ChangeRecorder.IsClosing`). Новый инструмент
   с `CompleteWhen` обязан ставить `AllowInBatch = false` (тест `Tools_that_may_wait_are_declared`); файлы в пакете принадлежат запросу пакета.
 - Окно редактора снимать только через `GrabPixels` его вида (`BridgePanelTests.Save`), никогда не читать экран: на нём чужие программы пользователя.
@@ -238,5 +253,5 @@ E2E требует закрытого `unity/TestProject`, открывает о
 
 macOS и Linux; проект с Render Pipeline или UI; перекомпиляция в большом проекте; отмена при нескольких открытых
 сценах; полностью заполненный диск; две настоящие сессии Claude Code с одним редактором; успешная сборка игры;
-перекомпиляция без перезагрузки домена в настоящем редакторе; окно в светлой теме; мост, установленный из git; контрольные точки в проекте с тысячами крупных файлов (1000 файлов по 1 МБ: создание 46 с, восстановление около 110 с); Group Undo на каждый опрос у пользовательских долгих инструментов.
+перекомпиляция без перезагрузки домена в настоящем редакторе; окно в светлой теме; мост, установленный из git; `create_mesh` с `createObject` в HDRP; контрольные точки в проекте с тысячами крупных файлов (1000 файлов по 1 МБ: создание 46 с, восстановление около 110 с); Group Undo на каждый опрос у пользовательских долгих инструментов.
 `click_ui`: Canvas в режимах Screen Space Camera и World Space; панели UI Toolkit в 3D-мире; настоящий TextMeshPro (в тестах его заменяет `TMP_Text` с тем же именем); игра с одним лишь `InputSystemUIInputModule` и `PlayerInput`, у которого свой `UI Input Module`.

@@ -15,6 +15,7 @@ using UnityEngine.TestTools.Utils;
 namespace UnityAiBridge.Editor.Tests
 {
     /// <summary>scatter_trees, scatter_details, clear_vegetation and place_on_terrain on real terrain assets, with the dispatcher, the file copies and undo.</summary>
+    [Category("Slow")]
     public class TerrainScatterToolsTests : TerrainBridgeTestBase
     {
         // The terrain of Small() is 200 x 100 x 200 m at 0, 0, 0.

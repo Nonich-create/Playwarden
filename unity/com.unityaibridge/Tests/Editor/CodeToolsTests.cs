@@ -22,6 +22,7 @@ using UnityEngine.UIElements;
 namespace UnityAiBridge.Editor.Tests
 {
     /// <summary>The part of the editor in execute_csharp, with code that is really compiled against this editor and really run.</summary>
+    [Category("Slow")]
     public class CodeToolsTests
     {
         private const string PrefsKey = "UnityAiBridge.tests.code";

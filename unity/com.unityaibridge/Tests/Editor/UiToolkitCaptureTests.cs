@@ -21,6 +21,7 @@ using Object = UnityEngine.Object;
 namespace UnityAiBridge.Editor.Tests
 {
     /// <summary>capture_ui for UI Toolkit: Unity draws the panel after the call, and whatever happens meanwhile, nothing is left.</summary>
+    [Category("Slow")]
     public class UiToolkitCaptureTests
     {
         private const string Folder = UiToolkitToolsTests.Folder;

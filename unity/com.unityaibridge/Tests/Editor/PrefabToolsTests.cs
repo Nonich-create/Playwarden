@@ -25,6 +25,7 @@ using Object = UnityEngine.Object;
 namespace UnityAiBridge.Editor.Tests
 {
     /// <summary>The tools go through the real dispatcher and change real prefab files, so that failures and undo are real too.</summary>
+    [Category("Slow")]
     public class PrefabToolsTests
     {
         private const string PrefsKey = "UnityAiBridge.tests.prefabtools";

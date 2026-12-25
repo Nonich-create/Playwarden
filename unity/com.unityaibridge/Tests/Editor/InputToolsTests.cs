@@ -28,6 +28,7 @@ namespace UnityAiBridge.Editor.Tests
     /// has the focus, so every test here also shows that the input works without it. There are no real devices in batchmode:
     /// a device that a test adds takes their place.
     /// </summary>
+    [Category("Slow")]
     public class InputToolsTests
     {
         private bool _optionsEnabled;

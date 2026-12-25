@@ -23,6 +23,7 @@ namespace UnityAiBridge.Editor.Tests
     /// only the files and SessionState connect the two halves of the test. Only a compilation that ends with a reload can be had in a test:
     /// the one with errors is played in ScriptAttachTests.
     /// </summary>
+    [Category("Slow")]
     public class ScriptCompilationTests
     {
         private const string Folder = "Assets/AiBridgeScriptCompileTests";

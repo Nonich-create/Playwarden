@@ -26,6 +26,7 @@ namespace UnityAiBridge.Editor.Tests.History
     /// get_changes_since: what has changed after a revision, and who has done it. The agent works through the real dispatcher, the
     /// user is whoever changes the scene or the files outside of a command. The events of Unity come in frames, so the tests wait for them.
     /// </summary>
+    [Category("Slow")]
     public class ChangeFeedTests
     {
         private const string Folder = "Assets/AiBridgeFeedTests";

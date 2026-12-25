@@ -22,6 +22,7 @@ namespace UnityAiBridge.Editor.Tests
     /// attach_script. A test cannot compile, because the test runner holds the compilation back, so what Unity does is played:
     /// the editor is busy or not, a compilation has ended with a record in the log. The real one is in ScriptCompilationTests.
     /// </summary>
+    [Category("Slow")]
     public class ScriptAttachTests
     {
         private const string Folder = "Assets/AiBridgeScriptAttachTests";

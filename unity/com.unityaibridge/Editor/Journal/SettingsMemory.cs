@@ -16,6 +16,8 @@ namespace UnityAiBridge.Editor.Journal
     /// </summary>
     internal static class SettingsMemory
     {
+        private const string PlayerFile = "ProjectSettings/ProjectSettings.asset";
+
         /// <summary>The folder is the project that the editor has open.</summary>
         internal static bool IsOpenProject(string projectRoot)
         {
@@ -56,6 +58,14 @@ namespace UnityAiBridge.Editor.Journal
 
                     // They would stay in the editor as a second manager of each kind.
                     saved.Where(s => s != null && !live.Contains(s)).ToList().ForEach(UnityEngine.Object.DestroyImmediate);
+                    if (string.Equals(file, PlayerFile, StringComparison.OrdinalIgnoreCase))
+                    {
+                        // SettingsSections.Save imports this file after a write: the asset database must know the file that is back too, or a later
+                        // refresh reads it again at a time nobody chose, over changes made since.
+                        AssetDatabase.ImportAsset(file);
+                        AssetDatabase.LoadAllAssetsAtPath(file).Where(o => o != null).ToList().ForEach(EditorUtility.ClearDirty);
+                    }
+
                     AgentSignals.RaiseSettingsRead(file);
                     BridgeLog.Trace($"The settings of the editor are read again from {file}.");
                 }

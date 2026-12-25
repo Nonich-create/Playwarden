@@ -19,6 +19,7 @@ public sealed class EditorLauncherTests : IAsyncLifetime
     private readonly TestDirectory _directory = new();
     private readonly FakeStarter _starter = new();
     private readonly HashSet<int> _running = [];
+    private volatile Action<int>? _launcherAsks;
     private readonly List<FakeEditor> _editors = [];
     private readonly string _roots;
     private EditorConnection? _connection;
@@ -316,27 +317,35 @@ public sealed class EditorLauncherTests : IAsyncLifetime
     {
         var project = MakeProject("Game");
         var old = BringUp(project, 500, delay: 0);
-        old.OnCall = call =>
+        old.OnCall = call => FakeEditor.Ok(call.RequestId);
+        var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _starter.OnStart = (process, _) =>
         {
-            // The editor answers first and goes after that.
-            _ = Task.Run(async () =>
-            {
-                await Task.Delay(100);
-                old.Quit();
-                await Task.Delay(100);
-                lock (_running)
-                {
-                    _running.Remove(500);
-                }
-            });
-            return FakeEditor.Ok(call.RequestId);
+            BringUp(project, process.Id, delay: 0);
+            started.TrySetResult(IsRunning(500));
         };
-        _starter.OnStart = (process, _) => BringUp(project, process.Id, delay: 50);
         Launcher();
         await WaitForAsync(() => _connection!.Status.State == EditorState.Ready);
 
-        var result = await _launcher!.RestartAsync(null, default).WaitAsync(Limit);
+        // A call is seen only after the editor has answered it: asked after that, the launcher has read the answer and waits for the process.
+        var answered = LauncherAsks(500, () => old.Received<CallMessage>().Count > 0);
+        var restart = _launcher!.RestartAsync(null, default);
+        await answered.WaitAsync(Limit);
+        old.Quit();
+        // The port and the file of the editor are gone, its process is not: the launcher asks again and starts nothing.
+        // The second question shows that the answer to the first one has been handled.
+        await LauncherAsks(500).WaitAsync(Limit);
+        await LauncherAsks(500).WaitAsync(Limit);
+        Assert.Empty(_starter.Calls);
+        lock (_running)
+        {
+            _running.Remove(500);
+        }
 
+        var oldRunning = await started.Task.WaitAsync(Limit);
+        var result = await restart.WaitAsync(Limit);
+
+        Assert.False(oldRunning);
         var quit = Assert.Single(old.Received<CallMessage>());
         Assert.Equal("quit_editor", quit.Tool);
         Assert.Single(_starter.Calls);
@@ -344,6 +353,24 @@ public sealed class EditorLauncherTests : IAsyncLifetime
         Assert.Equal(NewPid, (int)result["pid"]!);
         Assert.Equal(500, (int)result["restartedFrom"]!);
         Assert.Equal("Ready", (string?)result["state"]);
+    }
+
+    [Fact]
+    public async Task An_editor_started_again_with_the_same_id_is_not_answered_with_what_was_known_about_the_closed_one()
+    {
+        var project = MakeProject("Game");
+        var old = BringUp(project, 500, delay: 0);
+        // The connection looks for editors so seldom that the second editor is selected before it has looked again: what it knows is old.
+        Launcher(connection: new ConnectionOptions { ScanInterval = TimeSpan.FromSeconds(2) });
+        await WaitForAsync(() => _connection!.Status.State == EditorState.Ready);
+        old.Quit();
+        await WaitForAsync(() => _connection!.Status.Problem != null);
+
+        BringUp(project, NewPid, delay: 0);
+        _connection!.Select(_connection.Status.Target!.InstanceId);
+        await _connection.WaitUntilConnectedAsync(Limit, default);
+
+        Assert.Equal(NewPid, _connection.Status.Target!.Pid);
     }
 
     [Fact]
@@ -628,7 +655,11 @@ public sealed class EditorLauncherTests : IAsyncLifetime
             _starter,
             locator,
             _connection,
-            IsRunning,
+            pid =>
+            {
+                _launcherAsks?.Invoke(pid);
+                return IsRunning(pid);
+            },
             _directory.Sub("logs"),
             (tweak ?? (o => o))(Fast),
             NullLogger<EditorLauncher>.Instance);
@@ -646,6 +677,20 @@ public sealed class EditorLauncherTests : IAsyncLifetime
         QuitAnswerTimeout = TimeSpan.FromSeconds(5),
         LockTimeout = TimeSpan.FromSeconds(2)
     };
+
+    // Completes when the launcher (not the locator) next asks whether the process is running and the condition holds.
+    private Task LauncherAsks(int pid, Func<bool>? condition = null)
+    {
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _launcherAsks = asking =>
+        {
+            if (asking == pid && (condition?.Invoke() ?? true))
+            {
+                asked.TrySetResult();
+            }
+        };
+        return asked.Task;
+    }
 
     private bool IsRunning(int pid)
     {

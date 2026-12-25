@@ -27,6 +27,7 @@ namespace UnityAiBridge.Editor.Tests
     /// list_interactive_ui and click_ui against a real game, entered by the test as in <see cref="InputToolsTests"/>. The clicks go through
     /// the virtual mouse, so what the tests count is what a button of a game would count.
     /// </summary>
+    [Category("Slow")]
     public class RuntimeUiToolsTests
     {
         private bool _optionsEnabled;

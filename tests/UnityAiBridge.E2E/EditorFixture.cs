@@ -83,12 +83,7 @@ public sealed class EditorFixture : IAsyncLifetime
         Directory.CreateDirectory(Path.GetDirectoryName(LogPath)!);
         try
         {
-            _editor = Process.Start(new ProcessStartInfo(FindUnity())
-            {
-                ArgumentList = { "-projectPath", Project, "-logFile", LogPath },
-                // Otherwise helpers of Unity that outlive it would hold the output of the test run open.
-                UseShellExecute = true
-            }) ?? throw new InvalidOperationException("Unity was not started.");
+            _editor = StartEditor();
             _session = await ConnectAsync();
             await WaitUntilReadyAsync();
         }
@@ -129,6 +124,27 @@ public sealed class EditorFixture : IAsyncLifetime
                 // A killed editor may have saved what a test had set.
                 await File.WriteAllBytesAsync(EditorSettingsPath, _editorSettings);
             }
+        }
+    }
+
+    // The editor inherits the environment of this process: with UseShellExecute it cannot be given one of its own.
+    private static Process StartEditor()
+    {
+        var previous = Environment.GetEnvironmentVariable("UAB_TEST_RUN");
+        // Lets TestDesktop of the test project move the windows to the desktop named by UAB_TEST_DESKTOP.
+        Environment.SetEnvironmentVariable("UAB_TEST_RUN", "1");
+        try
+        {
+            return Process.Start(new ProcessStartInfo(FindUnity())
+            {
+                ArgumentList = { "-projectPath", Project, "-logFile", LogPath },
+                // Otherwise helpers of Unity that outlive it would hold the output of the test run open.
+                UseShellExecute = true
+            }) ?? throw new InvalidOperationException("Unity was not started.");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("UAB_TEST_RUN", previous);
         }
     }
 

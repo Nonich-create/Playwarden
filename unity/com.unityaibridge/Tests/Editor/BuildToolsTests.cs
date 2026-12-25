@@ -21,6 +21,7 @@ namespace UnityAiBridge.Editor.Tests
     /// a client of the test, with a project folder of its own for the output; the real one is checked by a build that cannot start, by a real build
     /// of an empty scene, and by the end-to-end tests (BuildTests). Every test puts the build settings back as they were.
     /// </summary>
+    [Category("Slow")]
     public class BuildToolsTests
     {
         private const string PrefsKey = "UnityAiBridge.tests.build";

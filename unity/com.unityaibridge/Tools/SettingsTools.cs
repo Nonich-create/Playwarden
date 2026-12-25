@@ -216,7 +216,9 @@ namespace UnityAiBridge.Tools
                 AddedLayers = plan.Layers.Count > 0 ? plan.Layers : null,
                 RestartRequired = restart.Count > 0 ? restart : null,
                 Recompiles = recompile.Count > 0 ? recompile : null,
-                Note = restart.Count > 0 ? "The file has the new values; the running editor uses those in restartRequired only after it is started again." : null
+                Note = restart.Count > 0
+                    ? "The file has the new values; the running editor uses those in restartRequired only after it is started again. To apply them, ask the user, then call restart_unity_editor (needs Administrative; the scenes must be saved)."
+                    : null
             };
         }
 

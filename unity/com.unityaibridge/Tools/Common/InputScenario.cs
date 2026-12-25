@@ -19,14 +19,12 @@ namespace UnityAiBridge.Tools
     internal sealed class InputScenario
     {
         private const string Own = "input:";
-        private const int MaxWatches = 10;
         private const int MaxChanges = 100;
         private const int MaxErrors = 20;
 
         // The server cuts an answer after 40000 characters. The watched values get what the rest leaves of these.
         private const int MaxAnswer = 36000;
         private const int MaxErrorText = 400;
-        private const int MaxWatchedValue = 1000;
         private const int MinIntervalMs = 50;
 
         // The game answers to the last release in the next frame, and draws the answer in the one after.
@@ -234,25 +232,7 @@ namespace UnityAiBridge.Tools
 
         private static List<Watched> Watch(ToolContext context, IReadOnlyList<RuntimeWatch>? watch)
         {
-            if (watch == null)
-            {
-                return new List<Watched>();
-            }
-
-            if (watch.Count > MaxWatches || watch.Any(w => w == null || string.IsNullOrWhiteSpace(w.Target) || string.IsNullOrWhiteSpace(w.Member)))
-            {
-                throw new ToolException(
-                    ToolErrorCodes.InvalidArguments, $"'watch' takes up to {MaxWatches} entries, each with 'target' and 'member'.");
-            }
-
-            var watched = watch.Select(w => new Watched(w)).ToList();
-            foreach (var w in watched)
-            {
-                // A wrong target or member is told at once and not after the scenario.
-                w.Check(context);
-            }
-
-            return watched;
+            return WatchedSource.List(context, watch, "watch").Select(source => new Watched(source)).ToList();
         }
 
         private static GameSequence Shots(ToolContext context, int plannedMs, int maxSize, ref int interval)
@@ -421,50 +401,29 @@ namespace UnityAiBridge.Tools
         /// <summary>A member that is read in every frame.</summary>
         private sealed class Watched
         {
+            private readonly WatchedSource _source;
             private readonly RuntimeWatch _watch;
             private readonly List<WatchedValue> _changes = new List<WatchedValue>();
             private JToken? _lastRead;
             private WatchedValue? _last;
             private int _more;
-            private Component? _component;
 
-            public Watched(RuntimeWatch watch)
+            public Watched(WatchedSource source)
             {
-                _watch = watch;
-            }
-
-            /// <exception cref="ToolException">There is no such component or member.</exception>
-            public void Check(ToolContext context)
-            {
-                _component = ComponentAccess.Find(context, _watch.Target, _watch.Component);
-                context.Members.Read(_component, _watch.Member);
+                _source = source;
+                _watch = source.Watch;
             }
 
             public void Read(ToolContext context)
             {
-                JToken value;
-                try
-                {
-                    // The path is looked up again only when the component is gone: the scene may have been loaded anew.
-                    if (_component == null)
-                    {
-                        _component = ComponentAccess.Find(context, _watch.Target, _watch.Component);
-                    }
-
-                    value = context.Members.Read(_component, _watch.Member).Value;
-                }
-                catch (ToolException e)
-                {
-                    value = new JObject { ["error"] = e.Message };
-                }
-
+                var value = _source.ReadWhole(context);
                 if (_lastRead != null && JToken.DeepEquals(_lastRead, value))
                 {
                     return;
                 }
 
                 _lastRead = value;
-                _last = new WatchedValue { Frame = Time.frameCount, Value = Shorten(value) };
+                _last = new WatchedValue { Frame = Time.frameCount, Value = WatchedSource.Shorten(value) };
                 if (_changes.Count < MaxChanges)
                 {
                     _changes.Add(_last);
@@ -511,14 +470,79 @@ namespace UnityAiBridge.Tools
             {
                 return (value.Value?.ToString(Newtonsoft.Json.Formatting.None).Length ?? 4) + 30;
             }
+        }
+    }
 
-            private static JToken Shorten(JToken value)
+    /// <summary>
+    /// A member of a component of the running game that is read again and again: by simulate_input in every frame, by watch_values
+    /// at every row. Main thread only.
+    /// </summary>
+    internal sealed class WatchedSource
+    {
+        public const int MaxCount = 10;
+        private const int MaxValue = 1000;
+
+        private Component? _component;
+
+        private WatchedSource(RuntimeWatch watch)
+        {
+            Watch = watch;
+        }
+
+        public RuntimeWatch Watch { get; }
+
+        /// <summary>Checks the list and every member in it before anything starts: a wrong target or member is the agent's mistake.</summary>
+        /// <param name="parameter">The name of the list for the message.</param>
+        /// <exception cref="ToolException">The list is too long, an entry is empty, or there is no such component or member.</exception>
+        public static List<WatchedSource> List(ToolContext context, IReadOnlyList<RuntimeWatch>? watch, string parameter)
+        {
+            if (watch == null)
             {
-                var text = value is JValue { Type: not JTokenType.String } ? "" : value.ToString(Newtonsoft.Json.Formatting.None);
-                return text.Length <= MaxWatchedValue
-                    ? value
-                    : new JObject { ["length"] = text.Length, ["beginning"] = text.Substring(0, MaxWatchedValue) };
+                return new List<WatchedSource>();
             }
+
+            if (watch.Count > MaxCount || watch.Any(w => w == null || string.IsNullOrWhiteSpace(w.Target) || string.IsNullOrWhiteSpace(w.Member)))
+            {
+                throw new ToolException(
+                    ToolErrorCodes.InvalidArguments, $"'{parameter}' takes up to {MaxCount} entries, each with 'target' and 'member'.");
+            }
+
+            var sources = watch.Select(w => new WatchedSource(w)).ToList();
+            foreach (var source in sources)
+            {
+                source._component = ComponentAccess.Find(context, source.Watch.Target, source.Watch.Component);
+                context.Members.Read(source._component, source.Watch.Member);
+            }
+
+            return sources;
+        }
+
+        /// <summary>The whole value, or an object with <c>error</c> when it cannot be read now.</summary>
+        public JToken ReadWhole(ToolContext context)
+        {
+            try
+            {
+                // The path is looked up again only when the component is gone: the scene may have been loaded anew.
+                if (_component == null)
+                {
+                    _component = ComponentAccess.Find(context, Watch.Target, Watch.Component);
+                }
+
+                return context.Members.Read(_component, Watch.Member).Value;
+            }
+            catch (ToolException e)
+            {
+                return new JObject { ["error"] = e.Message };
+            }
+        }
+
+        /// <summary>A value for the answer: one of more than 1000 characters is given by its length and beginning.</summary>
+        public static JToken Shorten(JToken value)
+        {
+            var text = value is JValue { Type: not JTokenType.String } ? "" : value.ToString(Newtonsoft.Json.Formatting.None);
+            return text.Length <= MaxValue
+                ? value
+                : new JObject { ["length"] = text.Length, ["beginning"] = text.Substring(0, MaxValue) };
         }
     }
 }

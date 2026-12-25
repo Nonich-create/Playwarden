@@ -168,6 +168,9 @@ Claude Code во всех папках. Тогда сессия вне прое�
 Сцена и объекты: `get_project_info`, `get_scene_hierarchy`, `get_game_object`, `find_game_objects`,
 `create_game_object`, `delete_game_object`, `set_transform`, `save_scene`.
 
+Уровни (подробности — [docs/rendering.md](docs/rendering.md)): `place_along_path` (`SceneWrite`, Edit Mode) ставит копии префаба или примитивы вдоль пути по точкам;
+`create_mesh` (`AssetWrite`, для объекта в сцене ещё `SceneWrite`; Edit Mode) создаёт ассет простой сетки: рампу, ленту дороги или цилиндр.
+
 Компоненты: `get_components`, `add_component`, `remove_component`, `get_component_properties`,
 `set_component_property`.
 
@@ -177,7 +180,7 @@ Claude Code во всех папках. Тогда сессия вне прое�
 Проверка игры в Play Mode (категория `Play`, только в Play Mode; доступ в скобках; подробности и пример — [docs/playtest.md](docs/playtest.md)):
 
 - время: `pause_game`, `resume_game`, `step_frames`, `set_time_scale` (`SceneWrite`), `wait_game_time` (`ReadOnly`);
-- состояние: `get_runtime_values`, `wait_until`, `get_runtime_errors` (`ReadOnly`), `set_runtime_value` (`SceneWrite`);
+- состояние: `get_runtime_values`, `wait_until`, `watch_values`, `get_runtime_errors` (`ReadOnly`), `set_runtime_value` (`SceneWrite`);
 - снимки (`ReadOnly`): `get_game_screenshot`, `capture_sequence`;
 - ввод (`SceneWrite`): `simulate_input`;
 - интерфейс: `list_interactive_ui` (`ReadOnly`), `click_ui` (`SceneWrite`).
@@ -292,12 +295,19 @@ dotnet test UnityAiBridge.sln
 dotnet format UnityAiBridge.sln --verify-no-changes
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/test-unity.ps1 -Platform EditMode
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/test-unity.ps1 -Platform EditMode -Filter ИмяТеста -Windowed
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/test-unity.ps1 -Platform EditMode -Quick
 dotnet test tests/UnityAiBridge.E2E
 ```
 
 - `test-unity.ps1` берёт Unity из `UNITY_EDITOR_PATH` или из Unity Hub по версии проекта. Коды возврата: 0 — упавших
   нет, 1 — есть упавшие или без результата (inconclusive), 2 — тесты не запустились (в том числе ни одного теста).
-  Пропущенные тесты скрипт выводит с причинами, код они не меняют. Логи и XML — в `artifacts/`.
+  Пропущенные тесты скрипт выводит с причинами, код они не меняют. Логи и XML — в `artifacts/`; копии после неудачного прогона
+  (и E2E) — в `artifacts/failed/`, хранится 10 последних. Не публикуйте их: в журнале может быть токен Unity Hub.
+- `-Quick` — без категории `Slow` и тестов `[Explicit]`, с `-Filter` — пересечение; перед завершением работы нужен полный прогон.
+  Класс тестов, который идёт дольше 15 с, пишет `.cs` или запускает компиляцию, помечается `[Category("Slow")]`.
+- `-Desktop <номер>` или переменная `UAB_TEST_DESKTOP` — виртуальный рабочий стол Windows для окон тестовой Unity (параметр важнее,
+  `0` — не переносить; E2E читают переменную). Переменную можно задать для всей машины: окна переносятся только в прогоне
+  скрипта и E2E, открытый вручную проект их не трогает.
 - `-Windowed` запускает редактор с окном. Для полного прогона он не нужен: два теста снимков пропускаются, если открыто
   окно Scene или Game.
 - `tests/UnityAiBridge.E2E` не входит в решение. Нужен закрытый `unity/TestProject`. Это 48 тестов, они идут

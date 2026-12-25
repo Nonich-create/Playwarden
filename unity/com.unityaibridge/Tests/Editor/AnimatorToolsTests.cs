@@ -19,6 +19,7 @@ using Object = UnityEngine.Object;
 namespace UnityAiBridge.Editor.Tests
 {
     /// <summary>The controller tools go through the real dispatcher and change real assets, so that failures and undo are real too.</summary>
+    [Category("Slow")]
     public class AnimatorToolsTests
     {
         private const string Folder = "Assets/AiBridgeAnimatorTests";

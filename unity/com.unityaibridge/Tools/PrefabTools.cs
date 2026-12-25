@@ -316,7 +316,7 @@ namespace UnityAiBridge.Tools
 
         // ----- checks -----
 
-        private static GameObject PrefabOf(ToolContext context, string reference)
+        internal static GameObject PrefabOf(ToolContext context, string reference)
         {
             var path = AssetQueryTools.ResolvePath(context, reference);
             if (!(AssetDatabase.LoadMainAssetAtPath(path) is GameObject asset))

@@ -16,6 +16,7 @@ namespace UnityAiBridge.Editor.Tests
     /// What the tools change in an instance of a prefab. Unity writes only its overrides into the scene, so a change
     /// that is not recorded as one looks right until the scene is opened again.
     /// </summary>
+    [Category("Slow")]
     public class PrefabInstanceTests
     {
         private const string PrefsKey = "UnityAiBridge.tests.prefabs";

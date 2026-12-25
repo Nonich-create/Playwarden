@@ -14,6 +14,7 @@ using UnityEngine.TestTools;
 namespace UnityAiBridge.Editor.Tests
 {
     /// <summary>set_terrain_layers and paint_terrain on real terrain assets, with the dispatcher, the file copies and undo.</summary>
+    [Category("Slow")]
     public class TerrainPaintToolsTests : TerrainBridgeTestBase
     {
         private static string Layer(string name)

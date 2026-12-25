@@ -61,10 +61,7 @@ namespace UnityAiBridge.Tools.UGui.Tests
             Ok("add_ui_listener", Newtonsoft.Json.Linq.JObject.FromObject(new { target = "/UI/Volume", @event = "onValueChanged", listener = "/Probe", method = "SetValue" }), out _);
 
             yield return new EnterPlayMode(false);
-            for (var i = 0; i < 5; i++)
-            {
-                yield return null;
-            }
+            yield return WaitForInputModule();
 
             var probe = Object.FindFirstObjectByType<UnityAiBridge.Tests.Components.UiListenerProbe>();
             yield return Click("/UI/Play");
@@ -86,16 +83,14 @@ namespace UnityAiBridge.Tools.UGui.Tests
                 {'type': 'button', 'name': 'Play', 'anchor': 'bottomLeft', 'text': 'Play'}]}");
 
             yield return new EnterPlayMode(false);
-            for (var i = 0; i < 5; i++)
-            {
-                yield return null;
-            }
+            yield return WaitForInputModule();
 
             Assert.That(EventSystem.current.currentInputModule, Is.InstanceOf<InputSystemUIInputModule>());
 
             var dropdown = At<TMP_Dropdown>("UI/Quality");
             yield return Click("/UI/Quality");
-            var items = At("UI/Quality/Dropdown List").GetComponentsInChildren<Toggle>();
+            yield return WaitFor(() => ListItems("UI/Quality").Length == 3, "The list of the dropdown has not opened", () => $"{ListItems("UI/Quality").Length} items.");
+            var items = ListItems("UI/Quality");
             Assert.That(items.Select(i => i.GetComponentInChildren<TMP_Text>().text), Is.EqualTo(new[] { "Low", "Middle", "High" }));
             yield return Click("/UI/Quality/Dropdown List/Viewport/Content/" + items[2].name);
             Assert.That(dropdown.value, Is.EqualTo(2));
@@ -106,6 +101,43 @@ namespace UnityAiBridge.Tools.UGui.Tests
             button.onClick.AddListener(() => clicks++);
             yield return Click("/UI/Play");
             Assert.That(clicks, Is.EqualTo(1));
+        }
+
+        // The event system takes its input module in its first update, which may come some frames after the game has started.
+        private static IEnumerator WaitForInputModule()
+        {
+            yield return WaitFor(
+                () => EventSystem.current != null && EventSystem.current.currentInputModule != null && EventSystem.current.currentInputModule.isActiveAndEnabled,
+                "The game has no event system with an active input module",
+                () => EventSystem.current == null
+                    ? "EventSystem.current is null."
+                    : $"EventSystem '{EventSystem.current.name}', module: {(EventSystem.current.currentInputModule == null ? "none" : EventSystem.current.currentInputModule.GetType().Name)}.");
+        }
+
+        // Game frames, not seconds or steps of the test: a busy machine is slow, and an editor update does not always move the game on.
+        // The time limit is for a game that does not move at all.
+        private static IEnumerator WaitFor(System.Func<bool> condition, string what, System.Func<string> state)
+        {
+            const int frames = 120;
+            var first = Time.frameCount;
+            var end = System.DateTime.UtcNow.AddSeconds(30);
+            while (!condition())
+            {
+                var passed = Time.frameCount - first;
+                if (passed >= frames || System.DateTime.UtcNow >= end)
+                {
+                    Assert.Fail($"{what} after {passed} frames of the game. {state()}");
+                }
+
+                yield return null;
+            }
+        }
+
+        // The items of the open list of a dropdown; none while it is closed. The template item is inactive and not counted.
+        private static Toggle[] ListItems(string dropdown)
+        {
+            var list = At(dropdown).Find("Dropdown List");
+            return list == null ? new Toggle[0] : list.GetComponentsInChildren<Toggle>();
         }
 
         // Through the virtual mouse, the input module and the raycaster, as the player does it.

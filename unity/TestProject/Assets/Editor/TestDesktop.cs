@@ -8,7 +8,9 @@ using UnityEditor;
 
 // Test harness only, not part of the package: keeps the windows of a test editor on one virtual desktop of Windows,
 // so that the windows tests open do not show up on the desktop the user works on.
-// Active only when the environment variable UAB_TEST_DESKTOP holds a 1-based desktop number (tools/test-unity.ps1 -Desktop).
+// Active only in a test run (UAB_TEST_RUN=1, set by tools/test-unity.ps1 and by the E2E tests) and when the environment
+// variable UAB_TEST_DESKTOP holds a 1-based desktop number. The variable may be set for the whole machine, and opening
+// the project by hand must leave the windows where they are.
 // UAB_TEST_DESKTOP_LOG names a file for a trace of what it did.
 //
 // A window hook (SetWinEventHook) reports a new window at once; a scan every 200 ms is the fallback.
@@ -38,6 +40,11 @@ internal static class TestDesktop
     static TestDesktop()
     {
         if (AssetDatabase.IsAssetImportWorkerProcess())
+        {
+            return;
+        }
+
+        if (Environment.GetEnvironmentVariable("UAB_TEST_RUN") != "1")
         {
             return;
         }

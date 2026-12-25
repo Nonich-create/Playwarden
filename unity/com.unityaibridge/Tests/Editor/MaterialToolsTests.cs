@@ -18,6 +18,7 @@ using Object = UnityEngine.Object;
 namespace UnityAiBridge.Editor.Tests
 {
     /// <summary>Materials through the real dispatcher, in the Built-in Render Pipeline and in URP.</summary>
+    [Category("Slow")]
     public class MaterialToolsTests
     {
         private const string Folder = "Assets/AiBridgeMaterialTests";

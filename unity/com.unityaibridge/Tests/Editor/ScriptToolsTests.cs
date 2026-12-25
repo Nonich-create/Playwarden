@@ -22,6 +22,7 @@ namespace UnityAiBridge.Editor.Tests
     /// Scripts of the project through the real dispatcher. Nothing here compiles: the test runner holds the compilation back, and the files
     /// are gone at the end of every test.
     /// </summary>
+    [Category("Slow")]
     public class ScriptToolsTests
     {
         private const string Folder = "Assets/AiBridgeScriptTests";

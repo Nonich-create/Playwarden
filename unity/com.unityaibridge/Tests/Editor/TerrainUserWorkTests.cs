@@ -16,6 +16,7 @@ using Object = UnityEngine.Object;
 namespace UnityAiBridge.Editor.Tests
 {
     /// <summary>What the user has made by hand stays: layers that no texture names, strokes that wait on the graphics card, other terrains with the same data.</summary>
+    [Category("Slow")]
     public class TerrainUserWorkTests : TerrainBridgeTestBase
     {
         private static readonly object Hill = new { kind = "mountain", center = P(100, 100), radius = 80, height = 60, roughness = 0 };

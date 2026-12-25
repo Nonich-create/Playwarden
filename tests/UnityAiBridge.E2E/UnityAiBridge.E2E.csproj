@@ -12,6 +12,8 @@
     <!-- Compiled by Unity: the fixture copies it into the test project. -->
     <Compile Remove="UnityFiles/**" />
     <None Include="UnityFiles/**" />
+    <!-- diagnosticMessages: FailedRunLog.cs says there where the log of a failed run is kept. -->
+    <None Update="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

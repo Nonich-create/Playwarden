@@ -36,6 +36,7 @@ Flags: `dryRun` (accepts `dryRun`), `destructive`, `nobatch` (not allowed in `ex
 | `update_game_objects` | SceneWrite | Any | `targets`, `changes`, `space`? | dryRun |
 | `set_transform` | SceneWrite | Any | `target`, `position`?, `rotation`?, `scale`?, `space`?, `parent`?, `unparent`?, `name`?, `tag`?, `layer`?, `active`? | dryRun |
 | `delete_game_object` | SceneWrite | Any | `target` | dryRun, destructive |
+| `place_along_path` | SceneWrite | Edit | `points`, `spacing`, `closed`?, `smooth`?, `prefab`?, `primitive`?, `size`?, `parent`?, `name`?, `side`?, `up`?, `align`?, `limit`? | dryRun |
 | `set_selection` | SceneWrite | Any | `targets`? |  |
 | `get_scene_screenshot` | ReadOnly | Any | `view`?, `target`?, `yaw`?, `pitch`?, `maxSize`? |  |
 
@@ -82,6 +83,7 @@ Flags: `dryRun` (accepts `dryRun`), `destructive`, `nobatch` (not allowed in `ex
 | `delete_assets` | AssetWrite | Edit | `assets`, `force`? | destructive |
 | `set_asset_properties` | AssetWrite | Edit | `asset`, `values` |  |
 | `set_import_settings` | AssetWrite | Edit | `asset`, `values` |  |
+| `create_mesh` | AssetWrite | Edit | `path`, `shape`, `size`?, `points`?, `width`?, `segments`?, `closed`?, `uvMeters`?, `createObject`? (also SceneWrite), `name`?, `parent`?, `position`? |  |
 
 ## Prefabs
 
@@ -109,6 +111,7 @@ Flags: `dryRun` (accepts `dryRun`), `destructive`, `nobatch` (not allowed in `ex
 | `wait_until` | ReadOnly | Play | `target`, `member`, `op`, `value`?, `component`?, `timeoutMs`? | nobatch |
 | `get_runtime_values` | ReadOnly | Play | `target`, `members`, `component`? |  |
 | `set_runtime_value` | SceneWrite | Play | `target`, `member`, `value`, `component`? |  |
+| `watch_values` | ReadOnly | Play | `values`, `seconds`, `interval`? | nobatch |
 | `get_runtime_errors` | ReadOnly | Play | `sincePlayStart`?, `stackTrace`?, `limit`?, `cursor`? |  |
 | `get_game_screenshot` | ReadOnly | Play | `maxSize`? | nobatch |
 | `capture_sequence` | ReadOnly | Play | `count`?, `intervalMs`?, `maxSize`? | nobatch |

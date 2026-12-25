@@ -46,6 +46,18 @@ it**: no editing project files from the shell, no script or menu item that does 
 - `persistent: false` in an answer of a change made in Play Mode means it is lost on exit.
 - One command changes either a scene or prefab files, not both.
 
+### Keep it cheap
+
+Every call costs a round trip, and every answer and picture stays in your context until the session ends.
+
+- One session per step of the work (one feature, one level part, one bug): end it when the step is checked, and start
+  the next from a short note on what was done and what is left.
+- Several related changes go in one `execute_batch` (one call, one undo), not one call each. A row of objects is one
+  `place_along_path`; values over time are one `watch_values`, not repeated `get_runtime_values`.
+- Take screenshots at checkpoints only (a finished part, a suspected visual fault), not after every change. Read numbers
+  back instead, and keep `maxSize` small when that is enough.
+- Ask for what you need: `root`, `depth`, filters and `limit` instead of whole hierarchies and lists.
+
 ## 3. Which tool when
 
 | Goal | Use |
@@ -56,6 +68,8 @@ it**: no editing project files from the shell, no script or menu item that does 
 | Change serialized values | `set_component_property` (serialized names such as `m_Mass`) |
 | Move, rename, reparent, tag one / many | `set_transform` / `update_game_objects` |
 | Many related changes, one undo | `execute_batch` |
+| Fences, kerbs, lamps, markers in a row along a path | `place_along_path` |
+| Ramp, road strip, pillar as a mesh | `create_mesh` |
 | Asset lookup and dependencies | `find_assets`, `get_asset`, `get_asset_references` |
 | Files of assets | `create_folder`, `move_asset`, `copy_asset`, `import_asset`, `delete_assets` - not the shell |
 | New or changed C# | `create_script`, `edit_script`, then `recompile` |
@@ -70,6 +84,7 @@ it**: no editing project files from the shell, no script or menu item that does 
 | Bake a NavMesh; can a place be reached; make an object an agent | `bake_navmesh`; `find_nav_path`; `set_nav_agent` |
 | Look at the Editor scene / the running game | `get_scene_screenshot` / `get_game_screenshot` |
 | Read or wait for game state | `get_runtime_values`, `wait_until` |
+| Speed, position, health over a span of time | `watch_values` |
 | What changed, by whom | `get_operation_history`, `get_changes_since` |
 | Result of a lost or long command | `get_operation` |
 | Anything no tool covers | say so; `execute_menu_item` / `execute_csharp` only with the user's consent |
@@ -88,7 +103,7 @@ it**: no editing project files from the shell, no script or menu item that does 
 2. `create_game_object` (name, `primitive`, `parent`, transform, `components`), `add_component`,
    `set_component_property` (all or nothing). Several related steps: `execute_batch`, later steps may use
    `"$steps[0].id"`. Use `dryRun` where the tool supports it to preview.
-3. Read back, screenshot.
+3. Read back; a screenshot at a checkpoint.
 4. `save_scene` when the user expects the work saved. It also saves the user's own unsaved changes in that scene: say so
    if there may be any.
 
@@ -129,8 +144,10 @@ not `OnMouseDown`).
 4. `simulate_input`: `steps` with `kind` = key, mouseMove, mouseClick, drag, scroll, touch, gamepad, text, wait;
    `watch` members and `screenshotEvery` show what happened per frame. Screen coordinates are Game View pixels from the
    bottom left. Refused while paused or while another scenario runs; the user's mouse and keyboard are cut off meanwhile.
-5. `get_runtime_values` to compare before/after (property getters run code). Frame-exact: `pause_game`, `step_frames`,
-   `capture_sequence` or `get_game_screenshot`.
+5. `get_runtime_values` to compare before/after (property getters run code). Over time: `watch_values` (up to 10
+   values, a row every `interval` seconds of game time, with min and max; a pause ends it early, a script reload loses
+   it). Frame-exact: `pause_game`, `step_frames`, `capture_sequence` or `get_game_screenshot`. The picture has the UI
+   only while a Game window is open; otherwise it is the main camera without it, and a note says so.
 6. `get_runtime_errors`, then `exit_play_mode`. Always leave Play Mode as you found it.
 
 `set_runtime_value` does not write assets, but a runtime object taken from a `ScriptableObject` may still be that asset's
@@ -234,7 +251,9 @@ along its view so that they fit: check `framed`, then `get_scene_screenshot` (vi
   `assemblies`). Scenes must be saved; the run drops earlier scene Undo steps; PlayMode tests also save all unsaved assets.
   Tell the user before running if they have unsaved work.
 - Profiler: `get_performance_summary`, `get_profiler_hotspots`. Editor numbers, not a built player; `null` is "unsupported".
-- Settings: `list_settings`, `get_settings`, `set_settings` (`ProjectSettingsWrite`).
+- Settings: `list_settings`, `get_settings`, `set_settings` (`ProjectSettingsWrite`). When the answer has
+  `restartRequired`, tell the user which values wait for a restart, ask, and on yes call `restart_unity_editor`
+  (`Administrative`; save first: it refuses unsaved changes, and earlier commands cannot be undone afterwards).
 - Packages: `list_packages`, `search_packages`; `change_packages` only on request.
 - Build: `get_build_settings`, `get_build_report`; `set_build_scenes`, `switch_build_target`, `build_player` only on request.
   Output goes into `Builds/`. A running build cannot be stopped.

@@ -4,6 +4,25 @@
 
 ## [Не выпущено]
 
+### Добавлено (тестовая обвязка, план `docs/plans/20261225-02-test-harness.md`)
+- `tools/test-unity.ps1 -Quick`: без категории `Slow` (её получили медленные наборы EditMode) и тестов `[Explicit]`.
+- Копии журналов неудачных прогонов скрипта и E2E — в `artifacts/failed/`, хранится 10 последних.
+
+### Изменено (тестовая обвязка)
+- `tools/test-unity.ps1`: без `-Desktop` рабочий стол берётся из `UAB_TEST_DESKTOP`, заданный `-Desktop` (и `0`) её перекрывает.
+- `TestDesktop.cs` переносит окна только в тестовом прогоне (`UAB_TEST_RUN=1`).
+- Исправлены два плавающих теста: `UiPlayModeTests` и `A_restart_asks` (`EditorLauncherTests`).
+- Сервер: перезапуск редактора изредка отвечал «не открыт в редакторе с мостом», хотя новый редактор уже поднялся. Теперь выбор редактора с тем же id и другим процессом забывает, что прежний закрыт.
+
+### Добавлено (раскладка, сетки и замеры, план `docs/plans/20261225-01-level-tools-and-watch.md`)
+- `place_along_path`: копии префаба или примитивы вдоль ломаной или сглаженной кривой, одной отменой. Подробности — [docs/rendering.md](docs/rendering.md).
+- `create_mesh`: ассет простой сетки (`wedge`, `ribbon`, `cylinder`), по желанию с объектом и коллайдером.
+- `watch_values`: значения компонентов идущей игры за отрезок игрового времени, с минимумом и максимумом. Подробности — [docs/playtest.md](docs/playtest.md).
+- `set_settings` при `restartRequired` называет `restart_unity_editor`; скилл советует, как экономить вызовы, и описывает перезапуск.
+
+### Исправлено
+- `set_settings`: после записи раздела Player файл импортируется заново; раньше изменение цветового пространства после принудительного сохранения могло молча теряться.
+
 ### Добавлено (материалы, свет, камеры, физика, навигация)
 - План `docs/plans/20261217-08-rendering-physics-nav.md`, [docs/rendering.md](docs/rendering.md).
 - Материалы: `get_render_pipeline`, `get_shader_properties`, `create_material`, `set_material`, `assign_material`; одни слова `surface` для Built-in, URP и HDRP

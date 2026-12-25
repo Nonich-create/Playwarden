@@ -21,6 +21,7 @@ using Object = UnityEngine.Object;
 namespace UnityAiBridge.Editor.Tests
 {
     /// <summary>Lights, the environment, baking and cameras through the real dispatcher, in the Built-in Render Pipeline and in URP.</summary>
+    [Category("Slow")]
     public class LightingToolsTests
     {
         private const string Folder = "Assets/AiBridgeLightTests";

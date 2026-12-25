@@ -161,6 +161,14 @@ internal sealed partial class EditorConnection : IAsyncDisposable
         {
             if (_target?.InstanceId == instanceId)
             {
+                // Another process under the same id: the project has been started again. What is known about the closed editor must not end a wait for this one.
+                if (_target.Pid != selected.Pid && _problem != null)
+                {
+                    _problem = null;
+                    SetState(EditorState.Connecting);
+                    _rescan.Release();
+                }
+
                 return;
             }
 

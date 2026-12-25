@@ -21,6 +21,7 @@ namespace UnityAiBridge.Editor.Tests
     /// The tools of the running game against a real game. The test enters Play Mode from Edit Mode, and the domain is
     /// kept: that is the only way to stay in the test, and it is a setting that projects use.
     /// </summary>
+    [Category("Slow")]
     public class PlayModeToolsTests
     {
         private const string Folder = "Assets/AiBridgePlayTests";
@@ -184,6 +185,7 @@ namespace UnityAiBridge.Editor.Tests
             {
                 ("wait_game_time", () => PlayControlTools.WaitGameTime(1)),
                 ("wait_until", () => RuntimeStateTools.WaitUntil(Context(), "/Probe", "score", WaitOperator.Eq, 1000, "RuntimeProbe")),
+                ("watch_values", () => WatchTools.WatchValues(Context(), new[] { Value("/Probe", "RuntimeProbe", "score") }, 1)),
                 ("step_frames", () => PlayControlTools.StepFrames(Context())),
                 ("resume_game", () => PlayControlTools.ResumeGame())
             };
@@ -508,6 +510,370 @@ namespace UnityAiBridge.Editor.Tests
             Assert.That(FrameWatcher.IsWatching(context.RequestId), Is.False);
         }
 
+        // ----- recording values -----
+
+        [UnityTest]
+        public IEnumerator Watch_values_records_a_row_every_interval_of_game_time()
+        {
+            Arrange();
+            var body = new GameObject("Body").AddComponent<Rigidbody>();
+            body.useGravity = false;
+            body.gameObject.AddComponent<ConstantForce>().force = new Vector3(0, 0, 10);
+            yield return new EnterPlayMode(false);
+            yield return Updates(3);
+            var context = Context();
+            var outcome = new Outcome();
+
+            var pending = WatchTools.WatchValues(
+                context,
+                new[] { Value("/Body", "Rigidbody", "linearVelocity"), Value("/Probe", "RuntimeProbe", "updates"), Value("/Probe", "RuntimeProbe", "Greeting") },
+                1,
+                0.1f);
+            Assert.That(FrameWatcher.IsWatching("watch:" + context.RequestId), Is.True);
+            Assert.That(pending.Completion.Timeout, Is.EqualTo(TimeSpan.FromSeconds(12)), "Twice the time of the game, and 10 s.");
+            yield return Complete(pending, context, outcome, 100000);
+
+            Assert.That(outcome.Error, Is.Null);
+            var recording = (ValueRecording)outcome.Result.Data;
+            Assert.That(recording.Samples.Count, Is.InRange(9, 11));
+            Assert.That(recording.Note, Is.Null);
+            var times = recording.Samples.Select(s => s.Time).ToList();
+            Assert.That(times, Is.Ordered.Ascending);
+            Assert.That(times[0], Is.LessThan(0.1));
+            Assert.That(times[times.Count - 1], Is.GreaterThanOrEqualTo(0.999));
+            Assert.That(recording.Samples.Select(s => s.Frame), Is.Ordered.Ascending);
+            var speeds = recording.Samples.Select(s => (float)s.Values[0]["z"]).ToList();
+            Assert.That(speeds, Is.Ordered.Ascending);
+            Assert.That(speeds[speeds.Count - 1] - speeds[0], Is.GreaterThan(5), "10 m/s2 for about a second.");
+            var velocity = recording.Series[0];
+            Assert.That(velocity.Name, Is.EqualTo("/Body Rigidbody.linearVelocity"));
+            Assert.That(((float)velocity.Min["z"], (float)velocity.Max["z"]), Is.EqualTo((speeds[0], speeds[speeds.Count - 1])));
+            Assert.That(JToken.DeepEquals(velocity.First, recording.Samples[0].Values[0]), Is.True);
+            Assert.That(JToken.DeepEquals(velocity.Last, recording.Samples[recording.Samples.Count - 1].Values[0]), Is.True);
+            var updates = recording.Series[1];
+            Assert.That(updates.Max.Type, Is.EqualTo(JTokenType.Integer));
+            Assert.That((int)updates.Max, Is.GreaterThan((int)updates.Min));
+            Assert.That((recording.Series[2].Min, recording.Series[2].Max, (string)recording.Series[2].Last), Is.EqualTo(((JToken)null, (JToken)null, "hi")), "A text has no range.");
+            Assert.That(FrameWatcher.IsWatching("watch:" + context.RequestId), Is.False);
+            Assert.That(ValueRecorder.Find(context.RequestId), Is.Null, "The rows are given away.");
+        }
+
+        [UnityTest]
+        public IEnumerator Watch_values_stopped_by_a_pause_or_time_scale_0_gives_the_rows_so_far_with_a_note()
+        {
+            Arrange();
+            yield return new EnterPlayMode(false);
+            yield return Updates(3);
+            foreach (var paused in new[] { true, false })
+            {
+                var context = Context();
+                var outcome = new Outcome();
+                var start = Time.time;
+
+                var pending = WatchTools.WatchValues(context, new[] { Value("/Probe", "RuntimeProbe", "updates") }, 1, 0.1f);
+                while (Time.time - start < 0.5f)
+                {
+                    yield return null;
+                }
+
+                if (paused)
+                {
+                    PlayControlTools.PauseGame();
+                }
+                else
+                {
+                    Time.timeScale = 0;
+                }
+
+                yield return Complete(pending, context, outcome, 100000);
+
+                Assert.That(outcome.Error, Is.Null, paused ? "pause" : "time scale");
+                var recording = (ValueRecording)outcome.Result.Data;
+                Assert.That(recording.Samples.Count, Is.InRange(4, 7), "About five rows in half a second.");
+                Assert.That(recording.Note, Does.Contain(paused ? "The game was paused." : "Time scale of the game became 0.").And.Contain("of 1 s of game time"));
+                Assert.That(FrameWatcher.IsWatching("watch:" + context.RequestId), Is.False);
+                PlayControlTools.ResumeGame();
+                Time.timeScale = 1;
+                yield return Updates(3);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator Watch_values_without_a_row_fails_and_one_cut_by_the_end_of_the_game_keeps_its_rows()
+        {
+            Arrange();
+            yield return new EnterPlayMode(false);
+            yield return Updates(3);
+            var context = Context();
+            var outcome = new Outcome();
+            var pending = WatchTools.WatchValues(context, new[] { Value("/Probe", "RuntimeProbe", "updates") }, 1, 0.1f);
+            PlayControlTools.PauseGame();
+
+            yield return Complete(pending, context, outcome, 100000);
+
+            Assert.That(((ToolException)outcome.Error).Code, Is.EqualTo(ToolErrorCodes.WrongEditorState));
+            Assert.That(outcome.Error.Message, Does.StartWith("No row was recorded. The game was paused."));
+            PlayControlTools.ResumeGame();
+            yield return Updates(3);
+
+            var ending = Context();
+            var cut = new Outcome();
+            var start = Time.time;
+            var running = WatchTools.WatchValues(ending, new[] { Value("/Probe", "RuntimeProbe", "updates") }, 10, 0.1f);
+            while (Time.time - start < 0.3f)
+            {
+                yield return null;
+            }
+
+            yield return new ExitPlayMode();
+            yield return Complete(running, ending, cut, 100000);
+
+            Assert.That(cut.Error, Is.Null);
+            var recording = (ValueRecording)cut.Result.Data;
+            Assert.That(recording.Samples.Count, Is.InRange(2, 6));
+            Assert.That(recording.Note, Does.StartWith("The game ended.").And.Contain("of 10 s of game time"));
+        }
+
+        [UnityTest]
+        public IEnumerator Watch_values_tells_what_is_wrong_before_it_starts()
+        {
+            Arrange();
+            yield return new EnterPlayMode(false);
+            yield return Updates(3);
+            var contexts = new System.Collections.Generic.List<ToolContext>();
+            ToolContext Asked()
+            {
+                contexts.Add(Context());
+                return contexts[contexts.Count - 1];
+            }
+
+            var updates = Value("/Probe", "RuntimeProbe", "updates");
+            var calls = new (string, TestDelegate, string)[]
+            {
+                ("unknown member", () => WatchTools.WatchValues(Asked(), new[] { updates, Value("/Probe", "RuntimeProbe", "scor") }, 1), ToolErrorCodes.InvalidArguments),
+                ("no such object", () => WatchTools.WatchValues(Asked(), new[] { Value("/Nowhere", "RuntimeProbe", "score") }, 1), ToolErrorCodes.ObjectNotFound),
+                ("no component", () => WatchTools.WatchValues(Asked(), new[] { Value("/Probe", null, "score") }, 1), ToolErrorCodes.InvalidArguments),
+                ("empty member", () => WatchTools.WatchValues(Asked(), new[] { Value("/Probe", "RuntimeProbe", " ") }, 1), ToolErrorCodes.InvalidArguments),
+                ("eleven values", () => WatchTools.WatchValues(Asked(), Enumerable.Repeat(updates, 11).ToArray(), 1), ToolErrorCodes.InvalidArguments),
+                ("no values", () => WatchTools.WatchValues(Asked(), new RuntimeWatch[0], 1), ToolErrorCodes.InvalidArguments),
+                ("too short", () => WatchTools.WatchValues(Asked(), new[] { updates }, 0.05f), ToolErrorCodes.InvalidArguments),
+                ("too long", () => WatchTools.WatchValues(Asked(), new[] { updates }, 121), ToolErrorCodes.InvalidArguments),
+                ("interval too short", () => WatchTools.WatchValues(Asked(), new[] { updates }, 1, 0.01f), ToolErrorCodes.InvalidArguments),
+                ("interval too long", () => WatchTools.WatchValues(Asked(), new[] { updates }, 10, 6), ToolErrorCodes.InvalidArguments),
+                ("501 rows", () => WatchTools.WatchValues(Asked(), new[] { updates }, 10, 0.02f), ToolErrorCodes.InvalidArguments)
+            };
+
+            foreach (var (name, call, code) in calls)
+            {
+                Assert.That(Assert.Throws<ToolException>(call, name).Code, Is.EqualTo(code), name);
+            }
+
+            var rows = Assert.Throws<ToolException>(() => WatchTools.WatchValues(Asked(), new[] { updates }, 10, 0.02f));
+            Assert.That((rows.Message, rows.Hint), Is.EqualTo(("10 s every 0.02 s would be 501 rows, and at most 500 are taken.", "Use an interval of at least 0.021 s, or fewer seconds.")));
+            Assert.That(ValueRecorder.PlannedRows(9.98f, 0.02f), Is.EqualTo(500));
+            Assert.That(ValueRecorder.PlannedRows(1, 0.1f), Is.EqualTo(11));
+
+            PlayControlTools.PauseGame();
+            Assert.That(Assert.Throws<ToolException>(() => WatchTools.WatchValues(Asked(), new[] { updates }, 1)).Code, Is.EqualTo(ToolErrorCodes.WrongEditorState));
+            PlayControlTools.ResumeGame();
+            Time.timeScale = 0;
+            Assert.That(Assert.Throws<ToolException>(() => WatchTools.WatchValues(Asked(), new[] { updates }, 1)).Code, Is.EqualTo(ToolErrorCodes.WrongEditorState));
+            Time.timeScale = 1;
+            Assert.That(contexts.Where(c => ValueRecorder.Find(c.RequestId) != null || FrameWatcher.IsWatching("watch:" + c.RequestId)), Is.Empty, "Nothing was started.");
+
+            // A reload of scripts takes the rows away, and a cancelled recording reads no more.
+            var lost = Assert.Throws<ToolException>(() => new WatchValuesCompletion().TryComplete(Context(), new JObject { ["requestId"] = "gone" }, out _));
+            Assert.That(lost.Code, Is.EqualTo(ToolErrorCodes.ToolFailed));
+            var context = Context();
+            var pending = WatchTools.WatchValues(context, new[] { updates }, 5);
+            new WatchValuesCompletion().Cancel((JObject)ToolJson.ToToken(pending.Completion.State));
+            Assert.That((ValueRecorder.Find(context.RequestId), FrameWatcher.IsWatching("watch:" + context.RequestId)), Is.EqualTo(((ValueRecorder)null, false)));
+        }
+
+        [Test]
+        public void Watch_values_answer_of_500_rows_of_10_vectors_fits_the_server()
+        {
+            var watches = Enumerable.Range(0, 10).Select(i => Value("/Car" + i, "Rigidbody", "linearVelocity")).ToList();
+            var rows = Enumerable.Range(0, 500).Select(r => new ValueSample
+            {
+                Time = Math.Round(r * 0.0213, 4),
+                Frame = 1000 + r,
+                Values = watches.Select((w, i) => (JToken)new JObject { ["x"] = (r * 0.123456789f) + i, ["y"] = -r * 1.987654321f, ["z"] = 1000.1234567f / (r + 1) }).ToList()
+            }).ToList();
+
+            var answer = ValueRecorder.Compose(watches, rows, "The game was paused.");
+            var text = ToolJson.ToToken(answer).ToString(Newtonsoft.Json.Formatting.None);
+
+            Assert.That(text.Length, Is.LessThan(40000).And.GreaterThan(30000), "Short enough for the server, and not much shorter.");
+            Assert.That(answer.Samples[0], Is.SameAs(rows[0]));
+            Assert.That(answer.Samples[answer.Samples.Count - 1], Is.SameAs(rows[499]));
+            var gaps = answer.Samples.Zip(answer.Samples.Skip(1), (a, b) => b.Frame - a.Frame).ToList();
+            Assert.That(gaps.Max() - gaps.Min(), Is.LessThanOrEqualTo(1), "The rows are left out evenly.");
+            Assert.That(answer.Note, Is.EqualTo(
+                $"The game was paused. {500 - answer.Samples.Count} of 500 rows are left out, evenly, to keep the answer short: "
+                + "record fewer values or use a longer interval to see them all."));
+            Assert.That(((float)answer.Series[0].Max["x"], (float)answer.Series[0].Min["y"], (float)answer.Series[0].Max["z"]), Is.EqualTo((499 * 0.123456789f, -499 * 1.987654321f, 1000.1234567f)), "The range counts all rows.");
+            Assert.That(answer.Series[9].Name, Is.EqualTo("/Car9 Rigidbody.linearVelocity"));
+
+            var few = ValueRecorder.Compose(watches, rows.Take(20).ToList(), null);
+            Assert.That((few.Samples.Count, few.Note), Is.EqualTo((20, (string)null)));
+        }
+
+        [Test]
+        public void Watch_values_ranges_take_every_row_part_by_part_and_skip_what_could_not_be_read()
+        {
+            JToken Vector(int x, int y) => new JObject { ["x"] = x, ["y"] = y };
+            JToken Error() => new JObject { ["error"] = "gone" };
+            var columns = new[]
+            {
+                new[] { Vector(1, 5), Vector(9, -2), Vector(3, 0) },
+                new[] { new JValue(2), Error(), new JValue(1) },
+                new[] { Error(), Error(), Error() },
+                new[] { new JValue(2), Vector(1, 1), new JValue(3) },
+                new[] { Vector(1, 1), new JValue(2), Vector(3, 3) },
+                // MemberAccessor gives a number that is not finite as a text.
+                new[] { new JValue(1), new JValue("NaN"), new JValue(3) }
+            };
+            var watches = columns.Select((c, i) => Value("/Probe", "RuntimeProbe", "v" + i)).ToList();
+            var rows = Enumerable.Range(0, 3).Select(r => new ValueSample { Values = columns.Select(c => c[r]).ToList() }).ToList();
+
+            var series = ValueRecorder.Compose(watches, rows, null).Series;
+
+            string Text(JToken token) => token?.ToString(Newtonsoft.Json.Formatting.None);
+            Assert.That((Text(series[0].Min), Text(series[0].Max)), Is.EqualTo(("{\"x\":1,\"y\":-2}", "{\"x\":9,\"y\":5}")));
+            Assert.That((Text(series[1].Min), Text(series[1].Max), Text(series[1].Last)), Is.EqualTo(("1", "2", "1")));
+            Assert.That(series.Skip(2).All(s => s.Min == null && s.Max == null), Is.True, "Errors only, mixed kinds and texts have no range.");
+        }
+
+        [Test]
+        public void Watch_values_answer_with_values_too_big_for_the_room_stays_short()
+        {
+            var watches = Enumerable.Range(0, 10).Select(i => Value("/Probe", "RuntimeProbe", "v" + i)).ToList();
+            var big = WatchedSource.Shorten(new JValue(new string('"', 1000)));
+            var rows = Enumerable.Range(0, 3).Select(r => new ValueSample { Frame = r, Values = watches.Select(w => big).ToList() }).ToList();
+
+            foreach (var count in new[] { 1, 3 })
+            {
+                var answer = ValueRecorder.Compose(watches, rows.Take(count).ToList(), null);
+
+                Assert.That(ToolJson.ToToken(answer).ToString(Newtonsoft.Json.Formatting.None).Length, Is.LessThan(40000), $"{count} rows");
+                Assert.That(answer.Samples, Has.Count.EqualTo(1), $"{count} rows");
+                Assert.That(answer.Note, count == 1 ? Is.Null : Does.StartWith("2 of 3 rows are left out"), $"{count} rows");
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator Watch_values_takes_one_row_per_frame_when_a_frame_passes_many_intervals()
+        {
+            Arrange();
+            yield return new EnterPlayMode(false);
+            yield return Updates(3);
+            var capture = Time.captureDeltaTime;
+            Time.captureDeltaTime = 0.25f;
+            try
+            {
+                var context = Context();
+                var outcome = new Outcome();
+
+                var pending = WatchTools.WatchValues(context, new[] { Value("/Probe", "RuntimeProbe", "updates") }, 1, 0.02f);
+                yield return Complete(pending, context, outcome, 100000);
+
+                Assert.That(outcome.Error, Is.Null);
+                var samples = ((ValueRecording)outcome.Result.Data).Samples;
+                Assert.That(samples.Count, Is.InRange(4, 5));
+                Assert.That(samples.Select(s => s.Frame), Is.Unique);
+                Assert.That(samples.Select(s => s.Time), Is.Unique);
+            }
+            finally
+            {
+                Time.captureDeltaTime = capture;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator Watch_values_keeps_rows_of_an_object_that_is_destroyed_and_ends_when_out_of_time()
+        {
+            Arrange();
+            yield return new EnterPlayMode(false);
+            yield return Updates(3);
+            var context = Context();
+            var outcome = new Outcome();
+            var start = Time.time;
+
+            var pending = WatchTools.WatchValues(context, new[] { Value("/Probe", "RuntimeProbe", "updates") }, 0.6f, 0.1f);
+            while (Time.time - start < 0.3f)
+            {
+                yield return null;
+            }
+
+            Object.Destroy(Probe().gameObject);
+            yield return Complete(pending, context, outcome, 100000);
+
+            Assert.That(outcome.Error, Is.Null);
+            var recording = (ValueRecording)outcome.Result.Data;
+            Assert.That(recording.Samples[0].Values[0].Type, Is.EqualTo(JTokenType.Integer));
+            Assert.That(recording.Series[0].Last["error"], Is.Not.Null);
+            Assert.That(recording.Series[0].Max.Type, Is.EqualTo(JTokenType.Integer), "The range is that of the rows that could be read.");
+
+            // The deadline of a call that times out in half a second is a quarter of a second away.
+            new GameObject("Body").AddComponent<Rigidbody>().useGravity = false;
+            var slow = Context();
+            var cut = new Outcome();
+            var sources = WatchedSource.List(slow, new[] { Value("/Body", "Rigidbody", "mass") }, "values");
+            ValueRecorder.Begin(slow, sources, 100, 0.5, TimeSpan.FromSeconds(0.5));
+            var state = ToolResult.CompleteWhen<WatchValuesCompletion>(new { RequestId = slow.RequestId }, TimeSpan.FromSeconds(1));
+            yield return Complete(state, slow, cut, 100000);
+
+            Assert.That(cut.Error, Is.Null);
+            Assert.That(((ValueRecording)cut.Result.Data).Note, Does.StartWith("The call ran out of time").And.Contain("of 100 s of game time"));
+        }
+
+        [UnityTest]
+        public IEnumerator Watch_values_that_cannot_record_says_why_and_without_a_row_hints_at_the_cause()
+        {
+            Arrange();
+            yield return new EnterPlayMode(false);
+            yield return Updates(3);
+            var updates = Value("/Probe", "RuntimeProbe", "updates");
+
+            var good = Context();
+            var broken = new ToolContext("broken", _objects, null, new TypeResolver(), null, null, default, null);
+            ValueRecorder.Begin(broken, WatchedSource.List(good, new[] { updates }, "values"), 1, 0.1, TimeSpan.FromSeconds(20));
+            var failed = new Outcome();
+            yield return Complete(ToolResult.CompleteWhen<WatchValuesCompletion>(new { RequestId = "broken" }, TimeSpan.FromSeconds(20)), broken, failed, 100000);
+
+            Assert.That(((ToolException)failed.Error).Code, Is.EqualTo(ToolErrorCodes.ToolFailed));
+            Assert.That(failed.Error.Message, Does.StartWith("The values could not be recorded: "));
+
+            var still = Context();
+            var stopped = new Outcome();
+            var pending = WatchTools.WatchValues(still, new[] { updates }, 1);
+            Time.timeScale = 0;
+            yield return Complete(pending, still, stopped, 100000);
+            Time.timeScale = 1;
+
+            Assert.That(((ToolException)stopped.Error).Hint, Is.EqualTo(ValueRecorder.TimeScaleHint));
+            yield return Updates(3);
+
+            var ending = Context();
+            var ended = new Outcome();
+            var last = WatchTools.WatchValues(ending, new[] { updates }, 1);
+            ValueRecorder.Find(ending.RequestId).Stop("The game ended.", ValueRecorder.GameEndedHint);
+            yield return Complete(last, ending, ended, 100000);
+
+            Assert.That(((ToolException)ended.Error).Hint, Is.EqualTo(ValueRecorder.GameEndedHint));
+
+            var uncollected = Context();
+            WatchTools.WatchValues(uncollected, new[] { updates }, 5);
+            yield return new ExitPlayMode();
+            Assert.That(ValueRecorder.Find(uncollected.RequestId), Is.Not.Null, "The rows wait for the call to take them.");
+            yield return new EnterPlayMode(false);
+            Assert.That(ValueRecorder.Find(uncollected.RequestId), Is.Null, "A new game forgets the recordings of the last one.");
+            yield return new ExitPlayMode();
+            var lost = Assert.Throws<ToolException>(() => new WatchValuesCompletion().TryComplete(Context(), new JObject { ["requestId"] = "gone" }, out _));
+            Assert.That(lost.Code, Is.EqualTo(ToolErrorCodes.WrongEditorState));
+        }
+
         // ----- state -----
 
         [UnityTest]
@@ -755,6 +1121,11 @@ namespace UnityAiBridge.Editor.Tests
         {
             return new ToolContext(
                 "r" + ++_requests, _objects, null, new TypeResolver(), null, null, default, new MemberAccessor(_objects));
+        }
+
+        private static RuntimeWatch Value(string target, string component, string member)
+        {
+            return new RuntimeWatch { Target = target, Component = component, Member = member };
         }
 
         private static IEnumerator Updates(int count)

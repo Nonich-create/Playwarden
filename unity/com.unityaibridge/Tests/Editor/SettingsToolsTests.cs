@@ -406,6 +406,45 @@ namespace UnityAiBridge.Editor.Tests
         }
 
         [Test]
+        public void Note_of_a_change_that_needs_a_restart_names_the_tool_that_restarts()
+        {
+            var linear = PlayerSettings.colorSpace == ColorSpace.Linear;
+
+            // The test project's file lacks some defaults, so the tool writes the file before the change: the change must not be lost then.
+            var id = Ok("set_settings", new { name = "Player", values = new { m_ActiveColorSpace = linear ? 0 : 1 } }, out var data);
+
+            Assert.That((string)data["changes"]["m_ActiveColorSpace"]["after"], Is.EqualTo(linear ? "Gamma" : "Linear"));
+            Assert.That(data["restartRequired"].Select(p => (string)p), Is.EqualTo(new[] { "m_ActiveColorSpace" }));
+            Assert.That((string)data["note"], Does.EndWith("To apply them, ask the user, then call restart_unity_editor (needs Administrative; the scenes must be saved)."));
+            Assert.That(SettingsSections.Differs("ProjectSettings/ProjectSettings.asset"), Is.False, "The file and the editor agree after the import.");
+
+            Revert(id);
+
+            Assert.That(File.ReadAllText(Full("ProjectSettings/ProjectSettings.asset")), Does.Contain("m_ActiveColorSpace: " + (linear ? 1 : 0)));
+            Assert.That(PlayerSettings.colorSpace == ColorSpace.Linear, Is.EqualTo(linear));
+        }
+
+        [Test]
+        public void After_an_undo_of_a_Player_change_a_refresh_reads_nothing_again_and_the_next_change_lands()
+        {
+            var version = PlayerSettings.bundleVersion;
+            var first = Ok("set_settings", new { name = "Player", values = new { bundleVersion = "8.8.1" } }, out _);
+
+            Revert(first);
+            AssetDatabase.Refresh();
+
+            Assert.That(PlayerSettings.bundleVersion, Is.EqualTo(version));
+            Assert.That(AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/ProjectSettings.asset").Where(o => o != null).Any(EditorUtility.IsDirty), Is.False,
+                "The file that is back is known to the asset database: a refresh does not read it again and leave unsaved settings.");
+
+            Ok("set_settings", new { name = "Player", values = new { bundleVersion = "8.8.2" } }, out var data);
+
+            Assert.That((string)data["changes"]["bundleVersion"]["after"], Is.EqualTo("8.8.2"));
+            Assert.That(PlayerSettings.bundleVersion, Is.EqualTo("8.8.2"));
+            Assert.That(File.ReadAllText(Full("ProjectSettings/ProjectSettings.asset")), Does.Contain("bundleVersion: 8.8.2"));
+        }
+
+        [Test]
         public void A_change_that_fails_after_the_write_brings_the_file_and_the_memory_back()
         {
             // As the dispatcher does it when a tool throws after it has saved the section.
