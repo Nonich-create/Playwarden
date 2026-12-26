@@ -23,6 +23,40 @@ namespace UnityAiBridge.Tools
         /// <param name="id">The request, for the log.</param>
         /// <exception cref="ToolException">A key or a control is not known.</exception>
         IInputPlayback Prepare(IReadOnlyList<InputStep> steps, Func<InputPoint, Vector2> locate, string id);
+
+        /// <summary>Reads a recording of events for <c>replay_input</c>. Nothing is changed before <see cref="IInputPlayback.Start"/>.</summary>
+        /// <param name="name">The recording, for messages and the log.</param>
+        /// <param name="meta">Its meta.json, of the kind <see cref="RecordingMeta.Events"/>.</param>
+        /// <param name="speed">How many times faster than it was recorded, from 0.25 to 4.</param>
+        /// <param name="id">The request, for the log.</param>
+        /// <exception cref="ToolException">The events cannot be read.</exception>
+        IEventReplay PrepareReplay(string name, RecordingMeta meta, double speed, string id);
+
+        /// <summary>Records what the user does with the real devices. Only while <see cref="WhyUnavailable"/> is null.</summary>
+        IInputRecorder Recorder { get; }
+    }
+
+    /// <summary>
+    /// Records the events of the real keyboard, mouse and gamepad into the folder of a recording (<see cref="InputRecordings"/>).
+    /// One recording at a time. Main thread only.
+    /// </summary>
+    internal interface IInputRecorder
+    {
+        /// <summary>The name of the recording that is being made; null when none is.</summary>
+        string? Current { get; }
+
+        /// <summary>Begins to record and writes the meta.json of the recording with the state <see cref="RecordingMeta.Recording"/>.</summary>
+        /// <param name="name">It has passed <see cref="InputRecordings.RequireFree"/>.</param>
+        /// <param name="meta">What the game was like at the beginning; the recorder fills in the rest.</param>
+        /// <param name="maxSeconds">After so many seconds of the clock the recording ends by itself.</param>
+        /// <param name="id">The request, for the log.</param>
+        void Start(string name, RecordingMeta meta, double maxSeconds, string id);
+
+        /// <summary>Ends the current recording and keeps it.</summary>
+        /// <param name="reason">The stop reason for meta.json, one of the constants of <see cref="RecordingMeta"/>.</param>
+        /// <returns>Null when nothing was being recorded.</returns>
+        /// <exception cref="ToolException">The recording could not be written.</exception>
+        InputRecordingStopped? Stop(string reason);
     }
 
     /// <summary>Steps of input that are being played.</summary>
@@ -43,6 +77,30 @@ namespace UnityAiBridge.Tools
         void Stop(string reason);
     }
 
+    /// <summary>
+    /// The events of a recording that are being played on the virtual devices, with the pauses between them. Its
+    /// <see cref="IInputPlayback.Played"/> is empty: there are no steps.
+    /// </summary>
+    internal interface IEventReplay : IInputPlayback
+    {
+        /// <summary>The events that are to be played.</summary>
+        long Total { get; }
+
+        /// <summary>The events that have been sent to the game.</summary>
+        long Sent { get; }
+
+        /// <summary>The events that are left out: of devices that have no virtual one, or of a kind that is not input.</summary>
+        long Skipped { get; }
+
+        /// <summary>The recorded devices whose events are left out, with the reason.</summary>
+        IReadOnlyList<string> Unmapped { get; }
+
+        /// <summary>The time of the recording that the replay has reached, in seconds, and its whole length.</summary>
+        double Reached { get; }
+
+        double Length { get; }
+    }
+
     /// <summary>The backend in use, if any.</summary>
     internal static class InputBackends
     {
@@ -54,18 +112,22 @@ namespace UnityAiBridge.Tools
 
         public static IInputBackend? Current { get; private set; }
 
+        /// <summary>The name of the recording of the real devices that is being made; null when none is.</summary>
+        public static string? Recording => Current != null && Current.WhyUnavailable == null ? Current.Recorder.Current : null;
+
         public static void Register(IInputBackend? backend)
         {
             Current = backend;
         }
 
+        /// <param name="what">What cannot be done with the input, for the message: simulated, recorded.</param>
         /// <exception cref="ToolException">There is no backend, or it cannot play input in this project.</exception>
-        public static IInputBackend Require()
+        public static IInputBackend Require(string what = "simulated")
         {
             var why = Current == null ? "This project has no Input System." : Current.WhyUnavailable;
             return why == null
                 ? Current!
-                : throw new ToolException(ToolErrorCodes.InputBackendUnsupported, "Input cannot be simulated. " + why, Advice);
+                : throw new ToolException(ToolErrorCodes.InputBackendUnsupported, $"Input cannot be {what}. " + why, Advice);
         }
     }
 }

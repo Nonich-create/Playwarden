@@ -3,6 +3,7 @@
 Категории `Rendering`, `Physics` и `Navigation`. Инструменты делают сцену видимой и проходимой и проверяют результат без запуска игры.
 `place_along_path` (категория `Scene`) и `create_mesh` (`Asset`) — в разделе «Раскладка вдоль пути и простые сетки».
 Значения параметров-перечислений пишутся по имени (`Point`, `Auto`, `Ray`).
+Звук (категория `Audio`) и частицы (категория `Rendering`) — в разделе «Звук и частицы».
 
 ## Инструменты
 
@@ -130,6 +131,54 @@ assign_material { "targets": ["/Window"], "material": "Assets/Materials/Glass.ma
 set_light       { "type": "Point", "color": "#FFE0B0", "intensity": 3, "range": 8, "position": { "x": 0, "y": 3, "z": 0 } }
 set_camera      { "frame": ["/Window"] }
 get_scene_screenshot { }
+```
+
+## Звук и частицы
+
+| Инструмент | Доступ | Что делает |
+|---|---|---|
+| `set_audio_source` | `SceneWrite`, Edit Mode, есть `dryRun` | ставит `AudioSource` на объект или меняет имеющийся |
+| `get_audio_state` | `ReadOnly`, Play Mode | что звучит в игре; описан в [playtest.md](playtest.md) |
+| `create_particle_effect` | `SceneWrite`, Edit Mode, есть `dryRun` | новый объект с `ParticleSystem` из заготовки и значений |
+| `capture_particles` | `ReadOnly`, Edit Mode | сетка снимков эффекта в заданные моменты |
+
+### `set_audio_source`
+
+Параметры: `clip` (путь или id `AudioClip`), `volume` (0–1), `pitch` (от -3 до 3), `loop`, `playOnAwake`, `spatialBlend` (0 — 2D, 1 — 3D),
+`minDistance`, `maxDistance` (больше `minDistance`), `mixerGroup`. Что не задано, не меняется. Группа — из готового микшера:
+`Assets/Audio/Main.mixer:SFX` (имя или путь от Master); неоднозначное имя — ошибка со списком групп. В ответах группа записана так же: путь от Master,
+если её имя есть ещё у одной группы. У объекта с несколькими `AudioSource` `target` — id одного из них, иначе ошибка со списком id. Микшеры инструмент не создаёт:
+у Unity нет для этого открытого API. Ответ: `target`, `source` (id изменённого `AudioSource`), `created`, `changes` (значения до и после по именам параметров).
+`target` внутри файла префаба требует ещё `AssetWrite`.
+
+### `create_particle_effect`
+
+- `name` (обязателен), `parent` (объект или место в префабе — тогда нужен ещё `AssetWrite`), `position` (мировые координаты).
+- `preset`: `sparks`, `smoke`, `fire`, `dust`, `explosion`, `magic`, `rain`. Заданные параметры перекрывают заготовку; без неё значения —
+  как у нового `ParticleSystem`.
+- `duration`, `loop`, `rate` (частиц в секунду), `burst` (всплеск в начале цикла); `lifetime`, `speed`, `size` — число или `[min, max]`;
+  `colors` — 1–8 цветов по времени жизни; `shape` — `cone`, `sphere`, `box`, `circle`, `edge`; `gravity`, `maxParticles`.
+- `rate` и `burst` не могут быть оба 0. Ответ — значения эффекта и `warnings`, если `maxParticles` обрезает всплеск или поток.
+- Материал — стандартный материал частиц конвейера проекта (ассет, поэтому префаб из эффекта его сохраняет). Нет подходящего —
+  `WRONG_PIPELINE_SHADER`, объект не создаётся.
+- Остальные модули меняет `set_component_property`. VFX Graph не поддерживается.
+
+### `capture_particles`
+
+- `times` — от 1 до 9 моментов в секундах от начала эффекта, каждый от 0 до 60 (по умолчанию `[0.1, 0.5, 1]`), `camera`, `maxSize`.
+  Каждый момент моделируется с начала в главном потоке, поэтому срок ограничен. У `explosion` частицы
+  живут не дольше секунды: берите моменты вроде `[0.1, 0.3, 0.6]`.
+- `target` — объект открытой сцены или префаба, открытого в Prefab Mode; файл префаба не принимается (поставьте экземпляр в сцену).
+- Эффект моделируется на копии в сцене предпросмотра с фиксированным зерном: сцена, сам эффект и Undo не меняются, все кадры — один прогон.
+- Копируются только системы частиц объекта и его детей: остальной сцены на снимках нет, а ссылки на другие объекты сцены (меш формы,
+  плоскости столкновений) отбрасываются, об этом говорит `note`.
+- `camera` задаёт только точку зрения; без неё временная камера охватывает частицы всех моментов и не движется между кадрами.
+- Ответ: картинка-сетка и число частиц в каждый момент. Нужна графика.
+
+```json
+create_particle_effect { "name": "Sparks", "preset": "sparks", "colors": ["#FFE080", "#FF600000"], "position": { "x": 0, "y": 1, "z": 0 } }
+capture_particles      { "target": "/Sparks", "times": [0.1, 0.5, 1] }
+set_audio_source       { "target": "/Car", "clip": "Assets/Audio/Engine.wav", "loop": true, "spatialBlend": 1, "mixerGroup": "Assets/Audio/Main.mixer:SFX" }
 ```
 
 ## Физика

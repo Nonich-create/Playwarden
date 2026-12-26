@@ -34,6 +34,9 @@ namespace UnityAiBridge.Tests.Components
         public List<Vector2> dragPath = new List<Vector2>();
         public Vector2 pointer;
 
+        /// <summary>The left button is down, as the last frame read it.</summary>
+        public bool leftHeld;
+
         /// <summary>The size of the screen as the game sees it.</summary>
         public Vector2 screen;
 
@@ -135,6 +138,7 @@ namespace UnityAiBridge.Tests.Components
             }
 
             pointer = current.position.ReadValue();
+            leftHeld = current.leftButton.isPressed;
             scrolled += current.scroll.ReadValue();
             rightClicks += current.rightButton.wasReleasedThisFrame ? 1 : 0;
             if (current.leftButton.wasPressedThisFrame)

@@ -140,7 +140,7 @@
 | `UNITY_VERSION_NOT_INSTALLED` | `open_unity_project`, `restart_unity_editor`: в папках Unity Hub нет редактора версии из `ProjectVersion.txt`. Сервер ничего не скачивает и не открывает проект другой версией. Этот код ставит только сервер |
 | `BRIDGE_NOT_INSTALLED` | `open_unity_project`, `restart_unity_editor`: в `Packages/manifest.json` проекта нет пакета `com.unityaibridge` (и нет такой папки в `Packages/`), либо манифест не читается. Редактор не запускали. Этот код ставит только сервер |
 | `SHADER_PROPERTY_MISSING` | `create_material`, `set_material`: у шейдера нет такого свойства или ничего для слова из `surface`. Unity молча пропустила бы запись. Названы все такие имена и похожие на них; ничего не изменено |
-| `WRONG_PIPELINE_SHADER` | `create_material`: Render Pipeline проекта не рисует этот шейдер, объекты были бы пурпурными. Подсказка называет шейдер своего конвейера |
+| `WRONG_PIPELINE_SHADER` | `create_material`: Render Pipeline проекта не рисует этот шейдер, объекты были бы пурпурными. Подсказка называет шейдер своего конвейера. `create_particle_effect`: у конвейера нет пригодного материала частиц, объект не создан |
 
 Исключение — `EDITOR_NOT_CONNECTED` в ответе `get_operation` и `cancel_operation`: редактор не удалось спросить, и судьба
 команды неизвестна. Повторять её по этому ответу нельзя.
@@ -163,7 +163,7 @@
 
 Инструменты ландшафта добавляют к ним `TERRAIN_LIMIT_EXCEEDED`.
 
-Инструменты материалов добавляют `SHADER_PROPERTY_MISSING` и `WRONG_PIPELINE_SHADER`.
+Инструменты материалов добавляют `SHADER_PROPERTY_MISSING` и `WRONG_PIPELINE_SHADER`, `create_particle_effect` — `WRONG_PIPELINE_SHADER`.
 
 ## Что видит агент
 

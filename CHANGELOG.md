@@ -4,6 +4,25 @@
 
 ## [Не выпущено]
 
+### Добавлено (запись и повтор ввода, план `docs/plans/completed/20261225-06-input-recording.md`)
+- `start_input_recording`, `stop_input_recording`: запись того, что человек делает настоящими клавиатурой, мышью и геймпадом в идущей игре. Пишется только при фокусе окна Unity.
+- `replay_input`: повтор записи на виртуальных устройствах с исходными паузами (`speed` 0.25–4), с `watch` и снимками, как `simulate_input`. `list_input_recordings`, `delete_input_recording`.
+- `simulate_input`: параметр `saveAs` сохраняет сценарий как запись. Нужен Input System. Подробности — [docs/playtest.md](docs/playtest.md).
+
+### Добавлено (таблицы данных, план `docs/plans/20261225-05-data-tables.md`)
+- `import_data_table`: ассеты `ScriptableObject` из CSV или JSON, по одному на строку; все строки проверяются до первой записи, есть `validateOnly`. Подробности — [docs/data-tables.md](docs/data-tables.md).
+- `export_data_table`: ассеты папки обратно в таблицу. `check_data_references`: пустые и битые ссылки в данных.
+
+### Добавлено (Tilemap, план `docs/plans/20261225-04-tilemap.md`)
+- `create_tilemap`, `create_tiles`, `paint_tiles` (клетки, прямоугольники, линии, заливка, очистка одной отменой), `get_tilemap` (карта символами). Подробности — [docs/tilemap.md](docs/tilemap.md).
+- `create_rule_tile`: плитка с краями и углами; отдельная сборка, нужен `com.unity.2d.tilemap.extras`.
+- Зависимость пакета `com.unity.modules.tilemap`; в тестовый проект добавлен `com.unity.2d.tilemap.extras`.
+
+### Добавлено (звук и частицы, план `docs/plans/20261225-03-audio-particles.md`)
+- `set_audio_source`: ставит и настраивает `AudioSource`, в том числе группу готового микшера. `get_audio_state`: что звучит в идущей игре и с каким уровнем сигнала. Подробности — [docs/playtest.md](docs/playtest.md).
+- `create_particle_effect`: эффект частиц из заготовки (`sparks`, `smoke`, `fire`, `dust`, `explosion`, `magic`, `rain`) с материалом конвейера проекта. `capture_particles`: снимки эффекта в несколько моментов без запуска игры. Подробности — [docs/rendering.md](docs/rendering.md).
+- Зависимости пакета `com.unity.modules.audio` и `com.unity.modules.particlesystem`.
+
 ### Добавлено (тестовая обвязка, план `docs/plans/20261225-02-test-harness.md`)
 - `tools/test-unity.ps1 -Quick`: без категории `Slow` (её получили медленные наборы EditMode) и тестов `[Explicit]`.
 - Копии журналов неудачных прогонов скрипта и E2E — в `artifacts/failed/`, хранится 10 последних.

@@ -41,7 +41,7 @@
 - Протокол версии 2: сервер и пакет обновляйте вместе. Пара разных версий получает `PROTOCOL_MISMATCH` с подсказкой, что обновить.
 - Окно в светлой теме редактора и мост, установленный из git (не по пути `file:`), не проверены.
 - Проверено только на Windows и Unity 6000.3.10f1. macOS и Linux не проверялись.
-- Материалы, свет и физика: URP проверен только в тестовом проекте, HDRP не проверен. См. [docs/rendering.md](docs/rendering.md).
+- Материалы, свет, физика и частицы: URP проверен только в тестовом проекте, HDRP не проверен. См. [docs/rendering.md](docs/rendering.md).
 - Не проверено: настоящий проект с Render Pipeline, перекомпиляция в большом проекте, отмена при нескольких открытых
   сценах, полностью заполненный диск, снимок Game View при холодном кэше шейдеров.
 - Если в консоли Unity включена Error Pause, игра останавливается на первой ошибке. Ответ `enter_play_mode` сообщает о паузе;
@@ -183,9 +183,12 @@ Claude Code во всех папках. Тогда сессия вне прое�
 - состояние: `get_runtime_values`, `wait_until`, `watch_values`, `get_runtime_errors` (`ReadOnly`), `set_runtime_value` (`SceneWrite`);
 - снимки (`ReadOnly`): `get_game_screenshot`, `capture_sequence`;
 - ввод (`SceneWrite`): `simulate_input`;
+- запись и повтор ввода (нужен Input System): `start_input_recording`, `stop_input_recording`, `list_input_recordings` (`ReadOnly`), `replay_input` (`SceneWrite`),
+  `delete_input_recording` (`AssetWrite`, необратимо). Человек играет — агент повторяет и смотрит, что вышло;
 - интерфейс: `list_interactive_ui` (`ReadOnly`), `click_ui` (`SceneWrite`).
 
 Пример: `list_interactive_ui`, затем `click_ui` по кнопке, `wait_until` по полю игры и `get_game_screenshot`.
+Пример повтора: `enter_play_mode`, `start_input_recording`, человек играет и выходит из игры; затем `enter_play_mode` и `replay_input` с `watch`.
 Игры только на старом `UnityEngine.Input` не поддерживаются.
 
 Контроль изменений (категория `Editor`; подробности и границы — [docs/undo-and-checkpoints.md](docs/undo-and-checkpoints.md)):
@@ -273,6 +276,23 @@ Claude Code во всех папках. Тогда сессия вне прое�
 
 Пример: `create_material` с `surface`, `assign_material`, `add_collider`, `set_rigidbody`, `simulate_physics`, `bake_navmesh`, `find_nav_path`.
 
+Плитки для 2D-уровней (категория `Tilemap`; подробности — [docs/tilemap.md](docs/tilemap.md)):
+`create_tilemap`, `paint_tiles` (`SceneWrite`), `create_tiles` (`AssetWrite`), `get_tilemap` (`ReadOnly`, карта символами),
+`create_rule_tile` (`AssetWrite`, только с пакетом `com.unity.2d.tilemap.extras`).
+Пример: `create_tiles`, `create_tilemap` с `collider: composite`, `paint_tiles` (рамка и заливка), `get_tilemap`.
+
+Звук и частицы (подробности — [docs/rendering.md](docs/rendering.md), проверка звука в игре — [docs/playtest.md](docs/playtest.md)):
+
+- звук (категория `Audio`): `set_audio_source` (`SceneWrite`, Edit Mode), `get_audio_state` (`ReadOnly`, Play Mode);
+- частицы (категория `Rendering`, Edit Mode): `create_particle_effect` (`SceneWrite`), `capture_particles` (`ReadOnly`; нужна графика).
+
+Пример: `create_particle_effect` с `preset: sparks`, `capture_particles`; `set_audio_source`, `enter_play_mode`, `get_audio_state`.
+
+Таблицы данных (категория `Asset`; подробности и пример — [docs/data-tables.md](docs/data-tables.md)):
+`import_data_table` (`AssetWrite`, Edit Mode) создаёт и обновляет ассеты `ScriptableObject` из CSV или JSON, по одному на строку; `export_data_table` (`AssetWrite`, Edit Mode)
+выгружает их обратно в таблицу; `check_data_references` (`ReadOnly`) находит пустые и битые ссылки.
+Пример: `export_data_table` с `path`, правка таблицы, `import_data_table` с `validateOnly`, затем без него.
+
 Свои инструменты: [docs/custom-tools.md](docs/custom-tools.md).
 
 ## Файлы и журналы
@@ -282,6 +302,8 @@ Claude Code во всех папках. Тогда сессия вне прое�
 - `%LOCALAPPDATA%/UnityAiBridge/logs` — журналы сервера, хранятся около 20 последних. Сервер пишет и в stderr, stdout занят протоколом.
 - `%LOCALAPPDATA%/UnityAiBridge/manifests` — последний список инструментов по проектам.
 - `<проект>/Library/UnityAiBridge/journal.jsonl` — журнал команд (ротация при 5 МБ, хранится один прошлый файл).
+- `<проект>/Library/UnityAiBridge/Recordings/<name>` — записи ввода (`replay_input`): в сборку игры и в контроль версий не попадают.
+  В них всё, что набрано в игре, в том числе пароли в её полях: не публикуйте. Сами не удаляются (до 64 МБ каждая), удаляет `delete_input_recording`.
 - `<проект>/Library/UnityAiBridge/backups/<requestId>` — копии файлов для отмены. Здесь же файлы `*.replaced`:
   чужие версии, которые заменила отмена. Всё это удаляется, когда журнал забывает команду.
 
@@ -317,5 +339,5 @@ dotnet test tests/UnityAiBridge.E2E
 - Нужна лицензия Unity: войдите в Unity Hub.
 
 Документация: [docs/architecture.md](docs/architecture.md), [docs/protocol.md](docs/protocol.md), [docs/undo-and-checkpoints.md](docs/undo-and-checkpoints.md),
-[docs/custom-tools.md](docs/custom-tools.md), [docs/rendering.md](docs/rendering.md), [docs/adr/0001-transport-and-topology.md](docs/adr/0001-transport-and-topology.md).
+[docs/custom-tools.md](docs/custom-tools.md), [docs/rendering.md](docs/rendering.md), [docs/tilemap.md](docs/tilemap.md), [docs/data-tables.md](docs/data-tables.md), [docs/adr/0001-transport-and-topology.md](docs/adr/0001-transport-and-topology.md).
 Для разработчиков и агентов: [CLAUDE.md](CLAUDE.md).

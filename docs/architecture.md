@@ -62,6 +62,10 @@ flowchart TB
 - Инструменты выполняет главный поток в `EditorApplication.update`. Перед вызовом он ещё раз проверяет доступ: пользователь
   мог выключить инструмент, пока команда ждала. Режим (Edit или Play) тоже проверяется здесь. Редактор будится через `EditorApplication.SignalTick` (рефлексия), если метод есть.
 - `Tools` видит только `Sdk`. Внутренности редактора доступны инструментам через `ToolContext`.
+- Инструменты необязательных пакетов лежат в отдельных сборках, которые собираются, только когда пакет установлен
+  (`versionDefines` и `defineConstraints`): `Tools.InputSystem`, `Tools.UGui`, `Tools.TestRunner`, `Tools.Navigation`,
+  `Tools.Tilemap` (2D Tilemap Extras, `create_rule_tile`; тесты — `Tests/Editor.Tilemap`). Без пакета инструмента нет в списке.
+  Таблица границ — в [CLAUDE.md](../CLAUDE.md).
 - Список инструментов строит `ToolRegistry` через `TypeCache` в первом `EditorApplication.update` после загрузки домена.
   Редактор присылает его в `toolList`, сервер строит из него инструменты MCP.
 
@@ -163,6 +167,7 @@ sequenceDiagram
 | `<проект>/Library/UnityAiBridge/checkpoints/<id>.json` | Контрольная точка: имя, версия Unity, открытые сцены, полный список файлов с хешем, размером и временем. Хранятся 20, среди них всегда первая точка нынешнего запуска редактора |
 | `<проект>/Library/UnityAiBridge/checkpoints/blobs/<hash>` | Содержимое файлов, каждое один раз, имя — SHA-256. Удаляется, когда на него не ссылается ни одна точка |
 | `<проект>/Library/UnityAiBridge/checkpoints/restore.json` | Начатое восстановление: точка, автоматическая точка, фаза `changing` или `importing`. После успеха удаляется |
+| `<проект>/Library/UnityAiBridge/Recordings/<name>/` | Запись ввода: `meta.json` (`kind` `events` или `steps`, `state` `recording`/`done`/`truncated`, `stopReason`, `scene`, `screen`, `seconds`, `created`, `unityVersion`, `devices`, у `events` — `firstEventAt` и `resets`) и `events.inputtrace` или `steps.json`. Запись в состоянии `recording` при загрузке скриптов становится `truncated`. Сами не удаляются |
 | `EditorPrefs`, `UnityAiBridge.<instanceId>.access` | Уровни доступа, выключенные категории и инструменты |
 | `SessionState` | `editorSessionId`, ожидающие завершения (`UnityAiBridge.completions`) |
 

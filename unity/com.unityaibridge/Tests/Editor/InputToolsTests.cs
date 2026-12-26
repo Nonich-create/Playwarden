@@ -1,7 +1,9 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityAiBridge.Editor.Objects;
@@ -38,6 +40,7 @@ namespace UnityAiBridge.Editor.Tests
         private Func<InputDevice, bool> _isReal;
         private string _settings;
         private int _requests;
+        private string _root;
         private readonly List<InputDevice> _added = new List<InputDevice>();
 
         [SetUp]
@@ -52,6 +55,8 @@ namespace UnityAiBridge.Editor.Tests
             _isReal = InputTakeover.IsReal;
             _settings = Settings();
             _requests = 0;
+            _root = Path.Combine(Path.GetTempPath(), "uab-input-" + Guid.NewGuid().ToString("N"));
+            InputRecordings.RootOverride = _root;
             RuntimeErrors.Reset();
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             new GameObject("Probe").AddComponent<InputProbe>();
@@ -77,6 +82,12 @@ namespace UnityAiBridge.Editor.Tests
             }
 
             _added.Clear();
+            InputRecordings.RootOverride = null;
+            if (Directory.Exists(_root))
+            {
+                Directory.Delete(_root, true);
+            }
+
             InputBackends.Register(_backend);
             InputTakeover.IsReal = _isReal;
             RuntimeErrors.Reset();
@@ -900,10 +911,18 @@ namespace UnityAiBridge.Editor.Tests
 
             InputBackends.Register(null);
             var without = Refused(Key("W"));
+            var recordWithout = Assert.Throws<ToolException>(() => RecordingTools.StartInputRecording(Context(), "lap"));
+            var stopWithout = Assert.Throws<ToolException>(() => RecordingTools.StopInputRecording());
             InputBackends.Register(new OldInput());
             var old = Refused(Key("W"));
+            var recordOld = Assert.Throws<ToolException>(() => RecordingTools.StartInputRecording(Context(), "lap"));
 
             Assert.That((without.Code, old.Code), Is.EqualTo((ToolErrorCodes.InputBackendUnsupported, ToolErrorCodes.InputBackendUnsupported)));
+            Assert.That(
+                new[] { recordWithout, stopWithout, recordOld }.Select(e => e.Code),
+                Is.All.EqualTo(ToolErrorCodes.InputBackendUnsupported));
+            Assert.That(recordWithout.Message, Does.Contain("cannot be recorded"));
+            Assert.That(InputBackends.Recording, Is.Null);
             Assert.That(without.Message, Does.Contain("no Input System"));
             Assert.That(old.Message, Does.Contain("old input only"));
             Assert.That(old.Hint, Does.Contain("com.unity.inputsystem").And.Contain("Active Input Handling"));
@@ -937,6 +956,119 @@ namespace UnityAiBridge.Editor.Tests
             Assert.That(jumps, Is.EqualTo(2));
         }
 
+        // ----- the recording of a scenario -----
+
+        [UnityTest]
+        public IEnumerator Scenario_that_is_played_to_its_end_is_kept_under_the_name()
+        {
+            yield return new EnterPlayMode(false);
+            yield return Updates(3);
+            var outcome = new Outcome();
+            var before = DateTime.UtcNow;
+            var steps = new[]
+            {
+                Key("W", 120),
+                new InputStep { Kind = InputStepKind.Wait, DurationMs = 30 },
+                new InputStep { Kind = InputStepKind.MouseClick, X = 31, Y = 41, Button = InputMouseButton.Right },
+                new InputStep { Kind = InputStepKind.Text, Text = "2020-01-02T03:04:05" }
+            };
+
+            yield return Save(outcome, "jump", steps);
+
+            Assert.That((outcome.Input.Completed, outcome.Input.SavedAs, outcome.Input.Note), Is.EqualTo((true, "jump", (string)null)));
+            var meta = InputRecordings.Require("jump");
+            Assert.That((meta.Kind, meta.State, meta.Scene), Is.EqualTo((RecordingMeta.Steps, RecordingMeta.Done, InputRecordings.CurrentScene())));
+            Assert.That((meta.Screen.W, meta.Screen.H), Is.EqualTo(((int)ScreenPoints.Size.x, (int)ScreenPoints.Size.y)));
+            Assert.That(meta.Seconds, Is.InRange(0.15, 30));
+            Assert.That(meta.Created, Is.InRange(before, DateTime.UtcNow));
+            Assert.That(meta.UnityVersion, Is.EqualTo(Application.unityVersion));
+            Assert.That(meta.Devices, Is.EqualTo(new[] { "Keyboard", "Mouse" }));
+            var json = File.ReadAllText(Path.Combine(InputRecordings.FolderOf("jump"), InputRecordings.StepsFile));
+            var kept = (InputStep[])ToolJson.FromToken(
+                JsonConvert.DeserializeObject<JArray>(json, new JsonSerializerSettings { DateParseHandling = DateParseHandling.None }),
+                typeof(InputStep[]));
+            Assert.That(JToken.DeepEquals(ToolJson.ToToken(kept), ToolJson.ToToken(steps)), Is.True, json);
+        }
+
+        [UnityTest]
+        public IEnumerator Name_that_cannot_be_taken_is_refused_before_any_input()
+        {
+            InputRecordings.Save("jump", new RecordingMeta { Kind = RecordingMeta.Steps, State = RecordingMeta.Done, Seconds = 7 });
+            yield return new EnterPlayMode(false);
+            yield return Updates(3);
+
+            var taken = Assert.Throws<ToolException>(() => InputTools.SimulateInput(Context(), new[] { Key("W") }, saveAs: "jump"));
+            var bad = Assert.Throws<ToolException>(() => InputTools.SimulateInput(Context(), new[] { Key("W") }, saveAs: "my jump"));
+            var empty = Assert.Throws<ToolException>(() => InputTools.SimulateInput(Context(), new[] { Key("W") }, saveAs: ""));
+            yield return Updates(5);
+
+            Assert.That(new[] { taken.Code, bad.Code, empty.Code }, Is.All.EqualTo(ToolErrorCodes.InvalidArguments));
+            Assert.That(taken.Message, Does.Contain("already"));
+            Assert.That(InputTakeover.Active, Is.False);
+            Assert.That(InputScenario.Current, Is.Null);
+            Assert.That(Probe().presses, Is.Zero);
+            Assert.That(InputRecordings.Require("jump").Seconds, Is.EqualTo(7), "The old one is as it was.");
+        }
+
+        [UnityTest]
+        public IEnumerator Scenario_that_fails_makes_no_recording()
+        {
+            yield return new EnterPlayMode(false);
+            yield return Updates(3);
+            var stopped = new Outcome();
+
+            yield return Save(stopped, "half", Key("W"), new InputStep { Kind = InputStepKind.MouseClick, Target = "/Menu" });
+
+            Assert.That((stopped.Input.Completed, stopped.Input.SavedAs), Is.EqualTo((false, (string)null)));
+            Assert.That(stopped.Input.Note, Does.Contain("'half' was not saved"));
+
+            // Stopped from outside: an error instead of an answer.
+            var context = Context();
+            var pending = InputTools.SimulateInput(context, new[] { Key("W", 2000) }, saveAs: "paused");
+            yield return Updates(5);
+            InputScenario.FailPaused();
+            var failed = new Outcome();
+            yield return Complete(pending, context, failed);
+
+            Assert.That(failed.Error, Is.InstanceOf<ToolException>());
+            Assert.That(InputRecordings.List(out var broken), Is.Empty);
+            Assert.That(broken, Is.Empty);
+        }
+
+        [UnityTest]
+        public IEnumerator Name_that_was_taken_meanwhile_is_not_written_over()
+        {
+            yield return new EnterPlayMode(false);
+            yield return Updates(3);
+            var context = Context();
+            var pending = InputTools.SimulateInput(context, new[] { Key("W", 0) }, saveAs: "jump");
+            InputRecordings.Save("jump", new RecordingMeta { Kind = RecordingMeta.Steps, State = RecordingMeta.Done, Seconds = 7 });
+            var outcome = new Outcome();
+
+            yield return Complete(pending, context, outcome);
+
+            Assert.That((outcome.Input.Completed, outcome.Input.SavedAs), Is.EqualTo((true, (string)null)));
+            Assert.That(outcome.Input.Note, Does.Contain("was not saved").And.Contain("already"));
+            Assert.That(InputRecordings.Require("jump").Seconds, Is.EqualTo(7));
+        }
+
+        [UnityTest]
+        public IEnumerator Recording_that_cannot_be_written_leaves_the_outcome_of_the_scenario()
+        {
+            yield return new EnterPlayMode(false);
+            yield return Updates(3);
+            var folder = Path.Combine(_root, "Library", "UnityAiBridge");
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "Recordings"), "a file where the folder goes");
+            var outcome = new Outcome();
+
+            yield return Save(outcome, "jump", Key("W"));
+
+            Assert.That((outcome.Input.Completed, outcome.Input.SavedAs), Is.EqualTo((true, (string)null)));
+            Assert.That(outcome.Input.Note, Does.Contain("'jump' was not saved"));
+            Assert.That(Probe().presses, Is.EqualTo(1));
+        }
+
         // ----- the rest -----
 
         private static void GoOn(PauseState state)
@@ -948,7 +1080,14 @@ namespace UnityAiBridge.Editor.Tests
         {
             public string WhyUnavailable => "The project is set to the old input only.";
 
+            public IInputRecorder Recorder => throw new InvalidOperationException();
+
             public IInputPlayback Prepare(IReadOnlyList<InputStep> steps, Func<InputPoint, Vector2> locate, string id)
+            {
+                throw new InvalidOperationException();
+            }
+
+            public IEventReplay PrepareReplay(string name, RecordingMeta meta, double speed, string id)
             {
                 throw new InvalidOperationException();
             }
@@ -1033,6 +1172,12 @@ namespace UnityAiBridge.Editor.Tests
         {
             var context = Context();
             return Complete(InputTools.SimulateInput(context, steps, watch), context, outcome);
+        }
+
+        private IEnumerator Save(Outcome outcome, string name, params InputStep[] steps)
+        {
+            var context = Context();
+            return Complete(InputTools.SimulateInput(context, steps, saveAs: name), context, outcome);
         }
 
         private ToolContext Context()

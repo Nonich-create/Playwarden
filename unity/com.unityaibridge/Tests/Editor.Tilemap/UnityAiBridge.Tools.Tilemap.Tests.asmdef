@@ -1,0 +1,38 @@
+{
+  "name": "UnityAiBridge.Tools.Tilemap.Tests",
+  "rootNamespace": "UnityAiBridge.Tools.RuleTiles.Tests",
+  "references": [
+    "UnityEngine.TestRunner",
+    "UnityEditor.TestRunner",
+    "UnityAiBridge.Protocol",
+    "UnityAiBridge.Sdk",
+    "UnityAiBridge.Editor",
+    "UnityAiBridge.Tools",
+    "UnityAiBridge.Tools.Tilemap",
+    "UnityAiBridge.Editor.Tests",
+    "Unity.2D.Tilemap.Extras"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "Newtonsoft.Json.dll",
+    "nunit.framework.dll"
+  ],
+  "autoReferenced": false,
+  "defineConstraints": [
+    "UNITY_INCLUDE_TESTS",
+    "UAB_TILEMAP_EXTRAS"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.unity.2d.tilemap.extras",
+      "expression": "6.0.0",
+      "define": "UAB_TILEMAP_EXTRAS"
+    }
+  ],
+  "noEngineReferences": false
+}

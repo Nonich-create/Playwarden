@@ -2,10 +2,13 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using UnityAiBridge.Sdk;
 using UnityEditor;
+using UnityEngine;
 
 namespace UnityAiBridge.Tools
 {
@@ -202,6 +205,24 @@ namespace UnityAiBridge.Tools
 
         public string? Note { get; set; }
 
+        /// <summary>The name of the recording that keeps the steps; null when none was asked for, or it was not made.</summary>
+        public string? SavedAs { get; set; }
+
+        /// <summary>replay_input: whether the game runs the scene in which the recording was made.</summary>
+        public bool? SceneMatches { get; set; }
+
+        /// <summary>replay_input: whether the screen of the game has the size that it had in the recording.</summary>
+        public bool? ScreenMatches { get; set; }
+
+        /// <summary>replay_input of recorded events: those that reached the game.</summary>
+        public long? Events { get; set; }
+
+        /// <summary>replay_input of recorded events: those that were left out.</summary>
+        public long? SkippedEvents { get; set; }
+
+        /// <summary>replay_input of recorded events: the recorded devices that have no virtual one, with the reason; null when there are none.</summary>
+        public List<string>? UnmappedDevices { get; set; }
+
         public List<PlayedStep> Steps { get; set; } = new List<PlayedStep>();
 
         /// <summary>The frames of the picture, in reading order.</summary>
@@ -222,7 +243,7 @@ namespace UnityAiBridge.Tools
             + "Gives the frames of every step, the changes of the watched members frame by frame, the errors of the game "
             + "and, with screenshotEvery, one picture that is a grid of up to 9 frames. "
             + "A step that cannot be played stops the scenario: completed is false then, and the steps before it were played. "
-            + "Refused while the game is paused or another scenario is played. Works only for code that reads the Input System package: "
+            + "Refused while the game is paused, another scenario is played or the input of the user is recorded (start_input_recording). Works only for code that reads the Input System package: "
             + "the old UnityEngine.Input and OnMouseDown do not see this input. A click lands on what lies on top at that point, also when that is not the target.",
             Category = "Play", Modes = ToolModes.Play, UsesUndo = false, AllowInBatch = false)]
         public static ToolResult SimulateInput(
@@ -232,12 +253,28 @@ namespace UnityAiBridge.Tools
             [ToolParam("Milliseconds between two pictures of the game, at least 50; 0 for no pictures. The grid has at most 9, "
                        + "so in a long scenario they are further apart. The last one shows the end.")]
             int screenshotEvery = 0,
-            [ToolParam("The longer side of the whole grid in pixels, from 64 to 2048.")] int maxSize = 1536)
+            [ToolParam("The longer side of the whole grid in pixels, from 64 to 2048.")] int maxSize = 1536,
+            [ToolParam("Keeps the steps as a recording of input under this name, when all of them were played: 1 to 64 letters, digits, '_' and '-', "
+                       + "not taken by another recording (list_input_recordings). Name targets by path: ids do not last.")]
+            string? saveAs = null)
         {
             GameState.RequireFrames("simulate_input");
+            if (saveAs != null)
+            {
+                // Before any input: the game could not be brought back to where it was.
+                InputRecordings.RequireFree(saveAs);
+            }
+
             var scenario = InputScenario.Begin(context, steps, watch, screenshotEvery, maxSize);
             return ToolResult.CompleteWhen<SimulateInputCompletion>(
-                new { RequestId = context.RequestId, Steps = steps.Length },
+                new
+                {
+                    RequestId = context.RequestId,
+                    Steps = steps.Length,
+                    SaveAs = saveAs,
+                    // What the game is like when the steps begin, not when they have changed it.
+                    Recording = saveAs == null ? null : new { Meta = RecordingMeta.Begin(RecordingMeta.Steps, RecordingMeta.Done), Steps = steps }
+                },
                 // A slow game takes more frames than the durations say, and the steps have at least one each.
                 TimeSpan.FromMilliseconds((scenario.PlannedMs * 2L) + 60000));
         }
@@ -292,7 +329,65 @@ namespace UnityAiBridge.Tools
     {
         protected override ToolResult Finish(JObject state, InputScenario scenario)
         {
-            return scenario.TakeResult();
+            var result = scenario.TakeResult();
+            if ((string?)state["saveAs"] is { } name)
+            {
+                Keep(name, (JObject)state["recording"]!, scenario);
+            }
+
+            return result;
+        }
+
+        // The steps have been played, so what goes wrong here is told in the answer and does not take it away.
+        private static void Keep(string name, JObject recording, InputScenario scenario)
+        {
+            var info = scenario.Info!;
+            string problem;
+            if (!info.Completed)
+            {
+                problem = "not all steps were played";
+            }
+            else
+            {
+                try
+                {
+                    var steps = (JArray)recording["steps"]!;
+                    var meta = recording["meta"]!.ToObject<RecordingMeta>(JsonSerializer.Create())!;
+                    meta.Seconds = Math.Round(scenario.Seconds, 3);
+                    meta.Devices = info.Steps.Select(s => DeviceOf(s.Kind)).Where(d => d != null).Distinct().Select(d => d!).ToList();
+                    InputRecordings.SaveSteps(name, meta, steps);
+                    info.SavedAs = name;
+                    return;
+                }
+                catch (Exception e) when (e is ToolException || e is IOException || e is UnauthorizedAccessException)
+                {
+                    problem = e.Message.TrimEnd('.');
+                }
+            }
+
+            info.Note = $"{info.Note} The recording '{name}' was not saved: {problem}.".Trim();
+            ToolLog.Trace($"input recording '{name}' not saved, request {scenario.Id}: {ToolLog.Short(problem)}");
+        }
+
+        private static string? DeviceOf(InputStepKind kind)
+        {
+            switch (kind)
+            {
+                case InputStepKind.Key:
+                case InputStepKind.Text:
+                    return "Keyboard";
+                case InputStepKind.MouseMove:
+                case InputStepKind.MouseClick:
+                case InputStepKind.Drag:
+                case InputStepKind.Scroll:
+                    return "Mouse";
+                case InputStepKind.Touch:
+                    return "Touchscreen";
+                case InputStepKind.Gamepad:
+                    return "Gamepad";
+                default:
+                    return null;
+            }
         }
     }
 }

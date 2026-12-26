@@ -34,6 +34,9 @@ namespace UnityAiBridge.Tools.InputBackend
 
         private static readonly HashSet<Key> Keys = new HashSet<Key>();
         private static readonly Dictionary<int, Vector2> Touches = new Dictionary<int, Vector2>();
+
+        // Of a layout of their own, by its name: for recorded events whose state has another format than that of the devices above.
+        private static readonly Dictionary<string, InputDevice> Exact = new Dictionary<string, InputDevice>(StringComparer.Ordinal);
         private static Keyboard? _keyboard;
         private static Mouse? _mouse;
         private static Touchscreen? _touchscreen;
@@ -41,6 +44,9 @@ namespace UnityAiBridge.Tools.InputBackend
         private static MouseState _mouseState;
         private static GamepadState _gamepadState;
         private static bool _mousePlaced;
+
+        // Where the last event that the virtual mouse has taken has put the pointer; recorded events move it past _mouseState.
+        private static Vector2? _pointer;
         private static InputDevice? _awaited;
         private static double _queuedAt;
         private static int _touchscreenUntil = -1;
@@ -64,6 +70,12 @@ namespace UnityAiBridge.Tools.InputBackend
                 {
                     _awaited = null;
                 }
+
+                if (_mouse != null && device == _mouse && (eventPtr.IsA<StateEvent>() || eventPtr.IsA<DeltaStateEvent>())
+                    && _mouse.position.ReadValueFromEvent(eventPtr, out var at))
+                {
+                    _pointer = at;
+                }
             };
             // When the window of Unity comes to the front, the package asks every device for its state and resets those that do not
             // answer. That would let go of what a scenario holds.
@@ -80,7 +92,61 @@ namespace UnityAiBridge.Tools.InputBackend
 
         public static bool IsOurs(InputDevice device)
         {
-            return device == _keyboard || device == _mouse || device == _touchscreen || device == _gamepad;
+            return device == _keyboard || device == _mouse || device == _touchscreen || device == _gamepad
+                   || (device != null && Exact.ContainsValue(device));
+        }
+
+        /// <summary>The devices added by <see cref="Require"/>; null before.</summary>
+        public static Keyboard? KeyboardDevice => _keyboard;
+
+        public static Mouse? MouseDevice => _mouse;
+
+        public static Gamepad? GamepadDevice => _gamepad;
+
+        /// <summary>
+        /// A device of the layout, for events that were recorded from a device of it: a gamepad of XInput has a state of its own,
+        /// which the plain gamepad does not take. Stays until the game ends, like the others.
+        /// </summary>
+        /// <exception cref="ArgumentException">The layout cannot make a device.</exception>
+        public static InputDevice RequireLayout(string layout)
+        {
+            Exact.TryGetValue(layout, out var device);
+            return Exact[layout] = Ready(device, () => InputSystem.AddDevice(layout, Prefix + layout));
+        }
+
+        /// <summary>
+        /// Puts every device of the bridge to rest at once, whatever was sent to it: recorded events leave keys and buttons down
+        /// that nothing here knows of. The pointer stays where it is. Works also in a paused game: the reset does not wait for an update.
+        /// </summary>
+        public static void ResetAll(string reason)
+        {
+            _awaited = null;
+            if (!EditorApplication.isPlaying)
+            {
+                // The devices go with the game.
+                Forget();
+                return;
+            }
+
+            var reset = new List<string>();
+            foreach (var device in new InputDevice?[] { _keyboard, _mouse, _touchscreen, _gamepad }.Concat(Exact.Values))
+            {
+                if (device != null && device.added)
+                {
+                    InputSystem.ResetDevice(device);
+                    reset.Add(device.name);
+                }
+            }
+
+            // A reset keeps the position that it finds where the code of the editor looks, and the events went to the game: put it back.
+            if (_mouse != null && _mouse.added && _pointer is { } pointer)
+            {
+                InputState.Change(_mouse.position, pointer);
+                _mouseState.position = pointer;
+            }
+
+            Forget();
+            ToolLog.Trace($"Virtual devices are put to rest ({string.Join(", ", reset)}): {reason}");
         }
 
         /// <summary>
@@ -160,7 +226,9 @@ namespace UnityAiBridge.Tools.InputBackend
             _mouse = null;
             _touchscreen = null;
             _gamepad = null;
+            Exact.Clear();
             _mousePlaced = false;
+            _pointer = null;
             _touchscreenUntil = -1;
             Forget();
             if (names.Count == 0)
@@ -371,6 +439,13 @@ namespace UnityAiBridge.Tools.InputBackend
         private static T Ready<T>(T? device)
             where T : InputDevice
         {
+            return Ready(device, () => InputSystem.AddDevice<T>(Prefix + typeof(T).Name));
+        }
+
+        // The device as it is, on again, added again or new.
+        private static T Ready<T>(T? device, Func<T> add)
+            where T : InputDevice
+        {
             if (device != null && device.added)
             {
                 if (InputTakeover.IsOffWithoutFocus(device))
@@ -388,12 +463,18 @@ namespace UnityAiBridge.Tools.InputBackend
             }
             else
             {
-                added = InputSystem.AddDevice<T>(Prefix + typeof(T).Name);
+                added = add();
             }
 
-            SessionState.SetString(SessionKey, $"{SessionState.GetString(SessionKey, "")},{added.deviceId}");
-            ToolLog.Trace($"Virtual device {added.name} ({added.deviceId}) is added.");
+            Note(added);
             return added;
+        }
+
+        // The next domain removes it from what is noted.
+        private static void Note(InputDevice added)
+        {
+            SessionState.SetString(SessionKey, $"{SessionState.GetString(SessionKey, "")},{added.deviceId}");
+            ToolLog.Trace($"Virtual device {added.name} ({added.deviceId}, {added.layout}) is added.");
         }
 
         private static T? First<T>()

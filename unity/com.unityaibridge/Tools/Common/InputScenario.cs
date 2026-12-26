@@ -79,12 +79,56 @@ namespace UnityAiBridge.Tools
 
         public bool Ended => _result != null || _failure != null;
 
-        public float Progress => Mathf.Clamp01(_playback.Played.Count / (float)(_stepCount + 1));
+        /// <summary>How long it was played, once it has ended.</summary>
+        public double Seconds { get; private set; }
+
+        public float Progress =>
+            _playback is IEventReplay replay
+                ? Mathf.Clamp01((float)(replay.Reached / (replay.Length + 0.1)))
+                : Mathf.Clamp01(_playback.Played.Count / (float)(_stepCount + 1));
+
+        /// <summary>What is played: the steps, or the events of a recording.</summary>
+        public IInputPlayback Playback => _playback;
 
         /// <summary>Checks everything, takes the input of the game over and starts to play.</summary>
+        /// <param name="waitSpeed">
+        /// For replay_input: the steps of the kind wait are made this many times shorter after they are checked. The steps are changed in place.
+        /// </param>
         /// <exception cref="ToolException">Something is wrong with the arguments, input cannot be played here, or another scenario is played.</exception>
         public static InputScenario Begin(
-            ToolContext context, IReadOnlyList<InputStep> steps, IReadOnlyList<RuntimeWatch>? watch = null, int screenshotEvery = 0, int maxSize = 1536)
+            ToolContext context, IReadOnlyList<InputStep> steps, IReadOnlyList<RuntimeWatch>? watch = null, int screenshotEvery = 0, int maxSize = 1536,
+            double waitSpeed = 1)
+        {
+            var backend = RequireFree();
+            InputSteps.Check(steps);
+            if (waitSpeed != 1)
+            {
+                foreach (var wait in steps.Where(s => s.Kind == InputStepKind.Wait))
+                {
+                    wait.DurationMs = (int)Math.Round(wait.DurationMs!.Value / waitSpeed);
+                }
+            }
+
+            CheckPoints(context, steps);
+            return Launch(
+                context, steps.Count, steps.Sum(InputSteps.PlannedMsOf), watch, screenshotEvery, maxSize,
+                () => backend.Prepare(steps, point => ScreenPoints.Locate(context, point), context.RequestId),
+                $"{steps.Count} steps ({string.Join(", ", steps.Take(10).Select(s => s.Kind))}{(steps.Count > 10 ? ", ..." : "")})");
+        }
+
+        /// <summary>Checks everything, takes the input of the game over and starts to play the events of a recording.</summary>
+        /// <param name="plannedMs">How long the replay takes.</param>
+        /// <param name="prepare">Reads the events; called after everything else is checked.</param>
+        /// <exception cref="ToolException">Something is wrong with the arguments or the recording, input cannot be played here, or another scenario is played.</exception>
+        public static InputScenario Replay(
+            ToolContext context, int plannedMs, Func<IInputBackend, IEventReplay> prepare, IReadOnlyList<RuntimeWatch>? watch, int screenshotEvery, int maxSize)
+        {
+            var backend = RequireFree();
+            return Launch(context, 0, plannedMs, watch, screenshotEvery, maxSize, () => prepare(backend), "the events of a recording");
+        }
+
+        // What every scenario needs before anything is checked.
+        private static IInputBackend RequireFree()
         {
             var backend = InputBackends.Require();
             if (_current != null)
@@ -95,23 +139,34 @@ namespace UnityAiBridge.Tools
                     "Wait until it ends, or stop it with cancel_operation.");
             }
 
-            InputSteps.Check(steps);
-            CheckPoints(context, steps);
+            if (backend.Recorder.Current is { } recording)
+            {
+                // The input of the agent would get into what the user plays, and the real devices would be off for the rest of it.
+                throw new ToolException(
+                    ToolErrorCodes.WrongEditorState,
+                    $"The input of the user is being recorded as '{recording}'.",
+                    "Wait until the recording ends, or end it with stop_input_recording.");
+            }
+
+            return backend;
+        }
+
+        private static InputScenario Launch(
+            ToolContext context, int stepCount, int planned, IReadOnlyList<RuntimeWatch>? watch, int screenshotEvery, int maxSize,
+            Func<IInputPlayback> prepare, string what)
+        {
             var watched = Watch(context, watch);
-            var planned = steps.Sum(InputSteps.PlannedMsOf);
             var interval = screenshotEvery;
             var shots = screenshotEvery == 0 ? null : Shots(context, planned, maxSize, ref interval);
-            var playback = backend.Prepare(steps, point => ScreenPoints.Locate(context, point), context.RequestId);
+            var playback = prepare();
 
             var scenario = new InputScenario(
-                context, steps.Count, planned, watched, playback, shots, interval,
+                context, stepCount, planned, watched, playback, shots, interval,
                 shots != null && interval != screenshotEvery
                     ? $"The pictures are {interval} ms apart and not {screenshotEvery}: the grid has at most {GameSequence.MaxCount}."
                     : null);
             _current = scenario;
-            ToolLog.Trace(
-                $"Input scenario of {steps.Count} steps ({string.Join(", ", steps.Take(10).Select(s => s.Kind))}{(steps.Count > 10 ? ", ..." : "")}), "
-                + $"planned {planned} ms, from frame {Time.frameCount}, request {scenario.Id}.");
+            ToolLog.Trace($"Input scenario of {what}, planned {planned} ms, from frame {Time.frameCount}, request {scenario.Id}.");
             try
             {
                 playback.Start();
@@ -148,6 +203,12 @@ namespace UnityAiBridge.Tools
 
         public string DescribeProgress()
         {
+            if (_playback is IEventReplay replay)
+            {
+                return string.Format(
+                    CultureInfo.InvariantCulture, "{0:F1} s of {1:F1} s, event {2} of {3}", replay.Reached, replay.Length, replay.Sent, replay.Total);
+            }
+
             var played = _playback.Played;
             return played.Count == 0
                 ? $"0 of {_stepCount} steps"
@@ -187,9 +248,22 @@ namespace UnityAiBridge.Tools
             return _result ?? throw _failure!;
         }
 
+        /// <summary>
+        /// What a reload of scripts does: the one that is being played is stopped and released, and nobody gets the result of any.
+        /// The completion that asks next finds nothing and fails.
+        /// </summary>
+        internal static void Abandon(string reason)
+        {
+            _current?.Fail(new ToolException(ToolErrorCodes.ToolFailed, $"The input was stopped: {reason}."));
+            _current = null;
+            Uncollected.Clear();
+        }
+
         [InitializeOnLoadMethod]
         private static void Subscribe()
         {
+            // The next domain knows nothing of it: what is held is let go now.
+            AssemblyReloadEvents.beforeAssemblyReload += () => Abandon("the scripts are reloaded");
             EditorApplication.playModeStateChanged += change =>
             {
                 // The scenario belongs to one game. With the domain kept, the next game would inherit it.
@@ -384,6 +458,7 @@ namespace UnityAiBridge.Tools
         private void Close(string how)
         {
             _current = null;
+            Seconds = Time.realtimeSinceStartupAsDouble - _startedAt;
             Uncollected[Id] = this;
             FrameWatcher.Stop(Own + Id);
             try

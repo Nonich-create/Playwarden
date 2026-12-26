@@ -124,7 +124,7 @@ namespace UnityAiBridge.Tools
             + "Refused with UI_BLOCKED when a player could not do it: the element is inactive, disabled, outside the screen, clipped, or covered by another object, "
             + "and the error names what covers it. Refused with INPUT_BACKEND_UNSUPPORTED when the scene has no EventSystem, or its input module "
             + "is not InputSystemUIInputModule: the error names the module. Take the target from list_interactive_ui. "
-            + "Refused while the game is paused or another input scenario is played.",
+            + "Refused while the game is paused, another input scenario is played or the input of the user is recorded (start_input_recording).",
             Category = Category, Modes = ToolModes.Play, UsesUndo = false, AllowInBatch = false)]
         public static ToolResult ClickUi(
             ToolContext context,

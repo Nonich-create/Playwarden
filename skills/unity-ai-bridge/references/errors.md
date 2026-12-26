@@ -10,14 +10,14 @@ An error has `code`, `message` and often `hint`. Follow the hint. Text quoted fr
 | `OBJECT_NOT_FOUND` | the reference matches nothing | re-read the hierarchy (ids expire when a scene is reloaded); use `find_game_objects` |
 | `AMBIGUOUS_OBJECT` | several objects match | pick one of the candidates: `id` or indexed path `/Root/Child[1]` |
 | `ACCESS_DENIED` | level, category or tool switched off | tell the user which switch the message names and stop that step (see SKILL.md) |
-| `WRONG_EDITOR_STATE` | wrong mode (Edit/Play), compiling, paused, another scenario, unsaved work that Unity will not save | check `get_editor_status`; `exit_play_mode`, `resume_game` or wait, then retry. `bake_lighting` with several open scenes: close the others (`close_scene`), with the user's agreement |
+| `WRONG_EDITOR_STATE` | wrong mode (Edit/Play), compiling, paused, another scenario, input being recorded, unsaved work that Unity will not save | check `get_editor_status`; `exit_play_mode`, `resume_game`, `stop_input_recording` or wait, then retry. `bake_lighting` with several open scenes: close the others (`close_scene`), with the user's agreement |
 | `TOOL_FAILED` | the tool failed or a long operation timed out | read the message; what was already done is not rolled back - inspect before retrying |
 | `SCENE_DIRTY` | unsaved scene, Prefab Mode stage or UI Builder document | ask the user whether to save; `save_scene`, or `unsaved: save` where offered. Never `discard` without the user's yes |
 | `ASSET_IN_USE` | something references the asset | show the listed uses to the user; `force` only with their yes. A UXML open in UI Builder must be closed. From `set_material` (shared material): `changeShared: true` only if all users should change, else copy it (`copy_asset`) and assign the copy |
 | `ASSET_EXISTS` | the target path is taken | choose another path, or edit the existing asset |
 | `PREFAB_IMMUTABLE` | model prefab, read-only package, or nesting without `targetAsset` | name `targetAsset`, or make a variant/copy |
 | `SHADER_PROPERTY_MISSING` | the shader has no property for a `properties` name or `surface` word; nothing changed | `get_shader_properties`; use an existing name or another shader |
-| `WRONG_PIPELINE_SHADER` | the current Render Pipeline cannot draw this shader (magenta); nothing changed | use the shader in the hint, or omit `shader` |
+| `WRONG_PIPELINE_SHADER` | the current Render Pipeline cannot draw this shader (magenta); nothing changed. From `create_particle_effect`: the pipeline has no usable material for particles, nothing was created | use the shader in the hint, or omit `shader`. For particles: report it; the hint tells how to build the effect by hand |
 | `CLIP_READ_ONLY` | clip inside an FBX | `create_animation_clip` with `source` makes an editable copy |
 | `INPUT_BACKEND_UNSUPPORTED` | no Input System, old input only, or the scene's module is not `InputSystemUIInputModule` | report it; changing packages or settings needs the user |
 | `UI_BLOCKED` | a player could not click: inactive, off screen, covered | the message names the blocker; close it in the game or report the bug |

@@ -28,6 +28,7 @@ namespace UnityAiBridge.Tools
     {
         private const string UrpTag = "UniversalPipeline";
         private const string HdrpTag = "HDRenderPipeline";
+        private const string BuiltInParticleMaterial = "Default-ParticleSystem.mat";
 
         // The names of the passes that each pipeline draws, in lower case: Unity changes the case of some of them.
         private static readonly string[] BuiltInPasses = { "", "always", "forwardbase", "deferred", "prepassbase", "vertex", "vertexlm", "vertexlmrgbm" };
@@ -102,6 +103,51 @@ namespace UnityAiBridge.Tools
         {
             var own = Asset != null && !Is2D ? Asset.defaultShader : null;
             return own != null ? own : Find(Is2D ? SpriteName : LitName);
+        }
+
+        /// <summary>
+        /// The material that the pipeline has for particles: an asset, so a prefab keeps it, which a material made in memory would not.
+        /// </summary>
+        /// <exception cref="ToolException">The pipeline has none, or cannot draw it. Nothing was changed.</exception>
+        public Material ParticleMaterial()
+        {
+            return RequireParticleMaterial(Asset != null ? Asset.defaultParticleMaterial : AssetDatabase.GetBuiltinExtraResource<Material>(BuiltInParticleMaterial));
+        }
+
+        /// <summary>The checks of <see cref="ParticleMaterial"/> on the material that the pipeline gave.</summary>
+        /// <exception cref="ToolException">There is none, or the pipeline cannot draw it.</exception>
+        internal Material RequireParticleMaterial(Material? material)
+        {
+            const string Hint = "Make the effect by hand: create_game_object, add_component ParticleSystem, then set_component_property on 'm_Materials' of its "
+                + "ParticleSystemRenderer with a material for particles of the project.";
+            if (material == null || material.shader == null)
+            {
+                throw new ToolException(ToolErrorCodes.WrongPipelineShader, $"The {Label} has no default material for particles. Nothing was changed.", Hint);
+            }
+
+            if (ParticleObjection(material.shader) is { } objection)
+            {
+                throw new ToolException(ToolErrorCodes.WrongPipelineShader, $"The default material for particles '{material.name}': {objection} Nothing was changed.", Hint);
+            }
+
+            return material;
+        }
+
+        /// <returns>Why particles with the shader would not be drawn as particles of this pipeline; null when they would.</returns>
+        public string? ParticleObjection(Shader shader)
+        {
+            if (ShaderUtil.ShaderHasError(shader))
+            {
+                return $"the shader '{shader.name}' does not compile, so particles with it would be magenta.";
+            }
+
+            if (Objection(shader) is { } objection)
+            {
+                return objection;
+            }
+
+            // The shaders for particles of Unity and of the pipelines all have it in their names, such as Particles/Standard Unlit.
+            return shader.name.IndexOf("Particle", StringComparison.OrdinalIgnoreCase) < 0 ? $"the shader '{shader.name}' is not one for particles." : null;
         }
 
         /// <exception cref="ToolException">The package of the pipeline has no such shader.</exception>

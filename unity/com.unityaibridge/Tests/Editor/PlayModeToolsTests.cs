@@ -564,37 +564,48 @@ namespace UnityAiBridge.Editor.Tests
             Arrange();
             yield return new EnterPlayMode(false);
             yield return Updates(3);
-            foreach (var paused in new[] { true, false })
+            // A fixed step of game time: one slow frame of the editor (a collection of garbage in a long run) would otherwise pass
+            // up to Time.maximumDeltaTime of game time at once and leave out the rows of the steps it jumps over.
+            var capture = Time.captureDeltaTime;
+            Time.captureDeltaTime = 0.02f;
+            try
             {
-                var context = Context();
-                var outcome = new Outcome();
-                var start = Time.time;
-
-                var pending = WatchTools.WatchValues(context, new[] { Value("/Probe", "RuntimeProbe", "updates") }, 1, 0.1f);
-                while (Time.time - start < 0.5f)
+                foreach (var paused in new[] { true, false })
                 {
-                    yield return null;
-                }
+                    var context = Context();
+                    var outcome = new Outcome();
+                    var start = Time.time;
 
-                if (paused)
-                {
-                    PlayControlTools.PauseGame();
-                }
-                else
-                {
-                    Time.timeScale = 0;
-                }
+                    var pending = WatchTools.WatchValues(context, new[] { Value("/Probe", "RuntimeProbe", "updates") }, 1, 0.1f);
+                    while (Time.time - start < 0.5f)
+                    {
+                        yield return null;
+                    }
 
-                yield return Complete(pending, context, outcome, 100000);
+                    if (paused)
+                    {
+                        PlayControlTools.PauseGame();
+                    }
+                    else
+                    {
+                        Time.timeScale = 0;
+                    }
 
-                Assert.That(outcome.Error, Is.Null, paused ? "pause" : "time scale");
-                var recording = (ValueRecording)outcome.Result.Data;
-                Assert.That(recording.Samples.Count, Is.InRange(4, 7), "About five rows in half a second.");
-                Assert.That(recording.Note, Does.Contain(paused ? "The game was paused." : "Time scale of the game became 0.").And.Contain("of 1 s of game time"));
-                Assert.That(FrameWatcher.IsWatching("watch:" + context.RequestId), Is.False);
-                PlayControlTools.ResumeGame();
-                Time.timeScale = 1;
-                yield return Updates(3);
+                    yield return Complete(pending, context, outcome, 100000);
+
+                    Assert.That(outcome.Error, Is.Null, paused ? "pause" : "time scale");
+                    var recording = (ValueRecording)outcome.Result.Data;
+                    Assert.That(recording.Samples.Count, Is.InRange(4, 7), "About five rows in half a second.");
+                    Assert.That(recording.Note, Does.Contain(paused ? "The game was paused." : "Time scale of the game became 0.").And.Contain("of 1 s of game time"));
+                    Assert.That(FrameWatcher.IsWatching("watch:" + context.RequestId), Is.False);
+                    PlayControlTools.ResumeGame();
+                    Time.timeScale = 1;
+                    yield return Updates(3);
+                }
+            }
+            finally
+            {
+                Time.captureDeltaTime = capture;
             }
         }
 

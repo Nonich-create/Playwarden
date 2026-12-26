@@ -21,6 +21,13 @@ namespace UnityAiBridge.Tools.InputBackend
             return new InputScriptRunner(steps, locate, id);
         }
 
+        public IEventReplay PrepareReplay(string name, RecordingMeta meta, double speed, string id)
+        {
+            return new InputReplay(name, meta, speed, id);
+        }
+
+        public IInputRecorder Recorder => InputRecorder.Instance;
+
         [InitializeOnLoadMethod]
         private static void Register()
         {
@@ -32,6 +39,7 @@ namespace UnityAiBridge.Tools.InputBackend
 
             var backend = new InputSystemBackend();
             InputBackends.Register(backend);
+            InputRecorder.TruncateAbandoned();
             if (backend.WhyUnavailable != null)
             {
                 return;
@@ -42,6 +50,7 @@ namespace UnityAiBridge.Tools.InputBackend
             VirtualDevices.RemoveAll("the scripts were reloaded");
             InputTakeover.Subscribe();
             VirtualDevices.Subscribe();
+            InputRecorder.Subscribe();
             AssemblyReloadEvents.beforeAssemblyReload += () => GiveBack("the scripts are reloaded");
             EditorApplication.playModeStateChanged += change =>
             {

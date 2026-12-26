@@ -23,6 +23,14 @@
   Не проверено: сборка WebGL, смена платформы, настоящий Build Profile, время GPU, macOS и Linux, открытие настоящего проекта; числа профайлера — редактора.
 - [20261217-09-terrain](docs/plans/20261217-09-terrain.md) — ландшафт по описанию: рельеф, раскраска, деревья и трава, анализ ([docs/terrain.md](docs/terrain.md)).
   Не проверено: URP и HDRP, деревья из настоящих моделей, сборка игры с ландшафтом, кисть в руках человека одновременно с командой.
+- [20261225-03-audio-particles](docs/plans/completed/20261225-03-audio-particles.md) — источник звука, что звучит в игре, эффекты частиц по заготовкам и их снимки
+  ([docs/rendering.md](docs/rendering.md), [docs/playtest.md](docs/playtest.md)). Не проверено: HDRP, настоящая игра.
+- [20261225-04-tilemap](docs/plans/completed/20261225-04-tilemap.md) — плитки для 2D-уровней: карта с коллайдером, плитки из спрайтов, рисование, карта символами,
+  Rule Tile с пакетом Extras ([docs/tilemap.md](docs/tilemap.md)). Не проверено: настоящая 2D-игра (раздел «Post-Completion» плана).
+- [20261225-05-data-tables](docs/plans/completed/20261225-05-data-tables.md) — ассеты `ScriptableObject` из таблицы CSV или JSON и обратно, поиск пустых и битых ссылок
+  ([docs/data-tables.md](docs/data-tables.md)). Не проверено: настоящая таблица баланса (раздел «Post-Completion» плана).
+- [20261225-06-input-recording](docs/plans/completed/20261225-06-input-recording.md) — запись ввода человека и сценариев агента и их повтор с паузами, значениями и снимками
+  ([docs/playtest.md](docs/playtest.md)). Не проверено: настоящие устройства в руках человека (раздел «Post-Completion» плана).
 
 ## В планах
 

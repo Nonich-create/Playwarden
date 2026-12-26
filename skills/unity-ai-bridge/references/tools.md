@@ -85,6 +85,22 @@ Flags: `dryRun` (accepts `dryRun`), `destructive`, `nobatch` (not allowed in `ex
 | `set_import_settings` | AssetWrite | Edit | `asset`, `values` |  |
 | `create_mesh` | AssetWrite | Edit | `path`, `shape`, `size`?, `points`?, `width`?, `segments`?, `closed`?, `uvMeters`?, `createObject`? (also SceneWrite), `name`?, `parent`?, `position`? |  |
 
+## Data tables
+
+| Tool | Access | Mode | Parameters | Flags |
+|---|---|---|---|---|
+| `import_data_table` | AssetWrite | Edit | `type`, `folder`, `source`?, `rows`?, `key`?, `format`?, `validateOnly`? |  |
+| `export_data_table` | AssetWrite | Edit | `type`, `folder`, `format`?, `path`?, `columns`? |  |
+| `check_data_references` | ReadOnly | Any | `folder`, `type`?, `limit`?, `cursor`? |  |
+
+Notes: one `ScriptableObject` asset per row, `<key>.asset` in `folder`; `key` is `name` by default. Give exactly one of
+`source` (`.csv` or `.json` in `Assets`) and `rows`. A column is a property path (`damage`, `stats.speed`); unknown columns
+are only listed, and so are columns that only a derived class has. An empty CSV cell or a JSON `null` leaves the value, the
+text `"null"` clears a reference, arrays are `1|2` or JSON, a reference is an asset path or a `GlobalObjectId` from an export
+(never a scene object or a bare guid). At most 1000 rows; any bad cell stops the whole import, so try `validateOnly` first. Assets not in the table are listed,
+not deleted. Import and export refuse an abstract `type`. Export takes the folder without subfolders and names its key column in `key`: pass it back to the import.
+Without `path` the table is in the answer, at most 36000 characters.
+
 ## Prefabs
 
 | Tool | Access | Mode | Parameters | Flags |
@@ -115,9 +131,21 @@ Flags: `dryRun` (accepts `dryRun`), `destructive`, `nobatch` (not allowed in `ex
 | `get_runtime_errors` | ReadOnly | Play | `sincePlayStart`?, `stackTrace`?, `limit`?, `cursor`? |  |
 | `get_game_screenshot` | ReadOnly | Play | `maxSize`? | nobatch |
 | `capture_sequence` | ReadOnly | Play | `count`?, `intervalMs`?, `maxSize`? | nobatch |
-| `simulate_input` | SceneWrite | Play | `steps`, `watch`?, `screenshotEvery`?, `maxSize`? | nobatch |
+| `simulate_input` | SceneWrite | Play | `steps`, `watch`?, `screenshotEvery`?, `maxSize`?, `saveAs`? | nobatch |
+| `start_input_recording` | ReadOnly | Play | `name`, `maxSeconds`? |  |
+| `stop_input_recording` | ReadOnly | Play | - |  |
+| `list_input_recordings` | ReadOnly | Any | `limit`?, `cursor`? |  |
+| `replay_input` | SceneWrite | Play | `name`, `watch`?, `screenshotEvery`?, `maxSize`?, `speed`? | nobatch |
+| `delete_input_recording` | AssetWrite | Any | `name` | destructive |
 | `list_interactive_ui` | ReadOnly | Play | `filter`?, `clickableOnly`?, `limit`?, `cursor`? |  |
 | `click_ui` | SceneWrite | Play | `target`, `button`? | nobatch |
+
+Notes on recordings: kept in the project's `Library`, names are 1-64 of `A-Za-z0-9_-` (not CON, NUL and other device names of Windows), a taken name is refused. Kind `events` is what a
+person pressed (`start_input_recording`, `maxSeconds` 1-1800, default 300, also ends on exit of Play Mode, a script reload or 64 MB),
+kind `steps` is a `simulate_input` with `saveAs` whose steps were all played. `replay_input` `speed` is 0.25-4; for `steps` it shortens
+only the waits. Its answer is that of `simulate_input` plus `sceneMatches`, `screenMatches`, and for `events` `skippedEvents` and
+`unmappedDevices`. `delete_input_recording` cannot be undone. Touch, pens and `UnityEngine.Input` are not recorded. While a recording is made,
+`simulate_input`, `replay_input` and `click_ui` are refused.
 
 ## UI (uGUI, UI Toolkit)
 
@@ -210,6 +238,38 @@ Flags: `dryRun` (accepts `dryRun`), `destructive`, `nobatch` (not allowed in `ex
 | `set_environment` | SceneWrite | Edit | `skybox`?, `ambient`?, `fog`?, `sun`? | dryRun |
 | `bake_lighting` | AssetWrite | Edit | - | nobatch |
 | `set_camera` | SceneWrite | Any | `target`?, `name`?, `projection`?, `fov`?, `orthographicSize`?, `clipping`?, `background`?, `cullingMask`?, `position`?, `rotation`?, `lookAt`?, `frame`? | dryRun |
+
+## Sound and particles
+
+| Tool | Access | Mode | Parameters | Flags |
+|---|---|---|---|---|
+| `set_audio_source` | SceneWrite | Edit | `target`, `clip`?, `volume`?, `pitch`?, `loop`?, `playOnAwake`?, `spatialBlend`?, `minDistance`?, `maxDistance`?, `mixerGroup`? | dryRun |
+| `get_audio_state` | ReadOnly | Play | `limit`? | nobatch |
+| `create_particle_effect` | SceneWrite | Edit | `name`, `preset`?, `parent`?, `position`?, `duration`?, `loop`?, `rate`?, `burst`?, `lifetime`?, `speed`?, `size`?, `colors`?, `shape`?, `gravity`?, `maxParticles`? | dryRun |
+| `capture_particles` | ReadOnly | Edit | `target`, `times`?, `camera`?, `maxSize`? |  |
+
+Notes: `mixerGroup` is `<mixer asset path>:<group>` (`Assets/Audio/Main.mixer:SFX`); mixers cannot be created. `preset` is
+`sparks`, `smoke`, `fire`, `dust`, `explosion`, `magic` or `rain`. `explosion` particles live at most 1 s: capture it with
+`times` such as `[0.1, 0.3, 0.6]`. `capture_particles` needs graphics.
+
+## Tilemap
+
+| Tool | Access | Mode | Parameters | Flags |
+|---|---|---|---|---|
+| `create_tilemap` | SceneWrite | Edit | `name`, `parent`?, `cellSize`?, `sortingLayer`?, `sortingOrder`?, `collider`? |  |
+| `create_tiles` | AssetWrite | Edit | `sprites`, `folder`, `colliderType`? |  |
+| `paint_tiles` | SceneWrite | Edit | `target`, `ops` | dryRun |
+| `get_tilemap` | ReadOnly | Any | `target`, `area`?, `legend`? |  |
+| `create_rule_tile` | AssetWrite | Edit | `path`, `center`, `edges`?, `outerCorners`?, `innerCorners`?, `fallback`? |  |
+
+Notes: `collider` is `none`, `tiles` or `composite` (floors and walls). `ops` items: `kind` `set` (`cells`), `rect` (`from`,
+`to`, `outline`?), `line` (`from`, `to`), `fill` (`from`), `clear` (`cells` and/or `from`, `to`); all but `clear` need
+`tile`. Cells are `{x, y}`, at most 1000000 from 0. At most 100 ops and 100000 cells; a fill stops one cell past the tiles
+and needs some already. `create_tiles` takes up to 500 sprites; a sprite fills a cell when its size in units (pixels /
+pixels per unit) is the cell size. `legend` maps a symbol to a tile; `map` rows go from the top, `.` is empty.
+`get_tilemap` shows at most 100 x 100 cells: a larger map is `truncated` to its top left part, read the rest with `area`.
+Only rectangular grids. `create_rule_tile` is listed only with the package `com.unity.2d.tilemap.extras` 6.0+; draw
+`edges` for the top edge and both corner sprites for the top left.
 
 ## Physics
 

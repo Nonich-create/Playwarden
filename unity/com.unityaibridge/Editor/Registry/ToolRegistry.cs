@@ -201,7 +201,8 @@ namespace UnityAiBridge.Editor.Registry
         {
             var assembly = method.Module.Assembly.GetName().Name;
             return assembly == "UnityAiBridge.Tools" || assembly == "UnityAiBridge.Editor" || assembly == "UnityAiBridge.Tools.UGui"
-                   || assembly == "UnityAiBridge.Tools.TestRunner" || assembly == "UnityAiBridge.Tools.Navigation";
+                   || assembly == "UnityAiBridge.Tools.TestRunner" || assembly == "UnityAiBridge.Tools.Navigation"
+                   || assembly == "UnityAiBridge.Tools.Tilemap";
         }
 
         private static string FullName(MethodInfo method)

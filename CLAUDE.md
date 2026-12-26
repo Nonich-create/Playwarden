@@ -25,9 +25,11 @@ Unity AI Bridge: MCP-сервер (.NET 10) + пакет Unity + SDK инстр�
 | `Tools.UGui/` | `UnityAiBridge.Tools.UGui` | Sdk, Tools, uGUI, TextMeshPro и Input System, если он установлен (`UAB_INPUT_SYSTEM`); собирается, только если установлен `com.unity.ugui` (`UAB_UGUI`), и сообщает о себе через `RuntimeUi.Register`; UI Toolkit проверяет сама `Tools` |
 | `Tools.TestRunner/` | `UnityAiBridge.Tools.TestRunner` | Sdk, Tools и Unity Test Framework; собирается, только если он установлен (`UAB_TEST_FRAMEWORK`) |
 | `Tools.Navigation/` | `UnityAiBridge.Tools.Navigation` | Sdk, Tools и AI Navigation; собирается, только если установлен `com.unity.ai.navigation` (`UAB_AI_NAVIGATION`); в ней только `bake_navmesh` |
+| `Tools.Tilemap/` | `UnityAiBridge.Tools.Tilemap` (пространство имён `UnityAiBridge.Tools.RuleTiles`) | Sdk, Tools и 2D Tilemap Extras; собирается, только если установлен `com.unity.2d.tilemap.extras` 6.0.0+ (`UAB_TILEMAP_EXTRAS`); в ней только `create_rule_tile` |
 | `Tests/Editor` | `UnityAiBridge.Editor.Tests` | `defineConstraints: UNITY_INCLUDE_TESTS` |
 | `Tests/Editor.UGui` | `UnityAiBridge.Tools.UGui.Tests` | тесты `Tools.UGui`; `defineConstraints: UAB_UGUI`; `UiTestBase` и `DispatcherHarness` из `Tests/Editor` |
 | `Tests/Editor.Navigation` | `UnityAiBridge.Tools.Navigation.Tests` | тесты `Tools.Navigation`; `defineConstraints: UNITY_INCLUDE_TESTS`, `UAB_AI_NAVIGATION` |
+| `Tests/Editor.Tilemap` | `UnityAiBridge.Tools.Tilemap.Tests` | тесты `Tools.Tilemap`; `defineConstraints: UNITY_INCLUDE_TESTS`, `UAB_TILEMAP_EXTRAS` |
 | `Tests/Components` | `UnityAiBridge.TestComponents` | тестовые MonoBehaviour: редакторские скрипты Unity не принимает; разрешён `unsafe` |
 
 Правила:
@@ -127,6 +129,14 @@ E2E требует закрытого `unity/TestProject`, открывает о
   (`DisallowMultipleComponent`), а MonoBehaviour теста должен лежать в файле с тем же именем.
 - На паузе и при `Step()` Input System обрабатывает только события редактора: действия (`InputAction`) остаются нажатыми. Отпускание
   на паузе — только через `VirtualDevices.ReleaseAll`.
+- Запись ввода (`InputRecorder`, `InputReplay`): `InputEventTrace` по умолчанию кольцевой и молча теряет начало — берётся растущий с пределом. События редакторских
+  обновлений не пишутся. Повтор шлёт события сам (`QueueEvent` с подменой id устройства): у `ReplayController` нет скорости. Состояние другого формата (геймпад XInput)
+  принимает только виртуальное устройство того же layout (`VirtualDevices.RequireLayout`). `InputSystem.ResetDevice` выполняется сразу и на паузе. Часы `InputState.currentTime`
+  и времени событий в каждой игре свои (сбрасываются при входе в Play Mode): запись хранит время от начала (`firstEventAt`), повтор считает от первого события. Сброс устройства
+  событием не записывается: его ловит `onDeviceChange` (`resets`), повтор шлёт `DeviceResetEvent` через очередь; сброс из кода редактора (`ResetDevice` в тесте) игра не видит.
+  `ResetDevice` из кода редактора берёт положение указателя из редакторского буфера, а события шли в игровой, и мышь уезжает в (0,0): `VirtualDevices.ResetAll` возвращает его из последнего события.
+  В тестах подменяют `InputTakeover.IsReal`, `InputRecorder.IsRecorded` и `IsFocused`, а записи пишут во временный корень (`InputRecordings.RootOverride`).
+  Перезагрузку скриптов в игре тест не вызывает (она срывает прогон): её играют `InputRecorder.StopForReload` и `InputScenario.Abandon`.
 - Input System передаёт игре только изменения: без `VirtualDevices.ShowMouse` клик в прежнюю точку после движения настоящей мыши уходит под неё.
 - `Screen.height` вне кадра игры — высота рисуемого окна. Размер экрана игры брать из `ScreenPoints.Size`.
 - Клик между uGUI и панелями UI Toolkit делит EventSystem по порядку (`UiPanels`, `UGuiRuntimeInspector`); без него — сами панели.
@@ -247,11 +257,27 @@ E2E требует закрытого `unity/TestProject`, открывает о
   (как `BatchRunner` между шагами) обязан вызывать `CheckNotStopped`.
 - Окно `BridgePanel` перерисовывается по `BridgeActivity.Version` и в скрытой вкладке ничего не делает: не добавлять опрос чаще. Кнопки Undo, Restore и Create
   идут через `BridgeHost.RunForUser` и не зависят от уровней: так задумано, уровни ограничивают агентов.
+- Звук: `AudioSource.GetOutputData` начинает копить выход только после первого запроса (первый раз — нули), поэтому `get_audio_state` читает дважды; каналы берут
+  по `AudioSettings.speakerMode`, а не из клипа. В batchmode звук смешивается не всегда: тест сигнала может пропускаться, проверять его с `-Windowed`.
+- `EnterPlayMode` в тесте открывает окно Game даже в batchmode, и оно остаётся: такой тест закрывает его сам (`AudioStateToolsTests`, `GameWindows`).
+- Частицы: шейдер частиц Built-in в URP не пурпурный в снимке теста (у него нет тега `LightMode`), поэтому пригодность материала решает `PipelineInfo.ParticleObjection`, а не вид картинки.
+  `Simulate` — только на копии, и её ссылки на объекты сцены (sub emitters) перенаправлять на копии или обнулять (`ParticleCopy.Redirect`): иначе моделируется и оригинал.
+  Масштаб родителей копия берёт одним объектом-заменителем, а свой transform сохраняет: каждый `scalingMode` складывает масштабы по-своему (`ParticleCopy.Build`).
+- Tilemap: `SetTile` и `SetTiles` сами в Undo не пишут: сначала `Undo.RegisterCompleteObjectUndo(map, ...)`. В тестах Edit Mode перед `pathCount` вызвать
+  `TilemapCollider2D.ProcessTilemapChanges()`, затем `CompositeCollider2D.GenerateGeometry()`. `Rigidbody2D` добавлять до `CompositeCollider2D` и делать статичным.
+- Необязательная сборка руками прописывается в `ToolRegistry.IsBuiltIn`, `ToolTextTests`, списке папок `BatchTests` и `InternalsVisibleTo` пяти `AssemblyInfo.cs`; последняя часть её
+  пространства имён не должна совпадать с классом Unity (`…Tools.Tilemap` закрыло бы `Tilemap`). `Tilemap` сам `GridLayout`: сетку искать у родителя;
+  `GetUsedTilesCount` считает виды плиток, а не клетки. Клетки операций ограничены (±1 000 000): цикл до `int.MaxValue` не кончается. `ToolTextTests` отклоняет в текстах пакета слова в `snake_case`, которые не имена инструментов.
 - Протокол 2: версию `protocolVersion` меняют только вместе в пакете и сервере; E2E и `FakeEditor` берут константу.
+- Чтение свойства (`context.Properties.Read`) режет массивы на 50 элементах и текст на 4000 символах и ставит `truncated`: сравнивать или выгружать такое целиком —
+  через `SerializedProperty` (`DataEquals`, обход элементов). `JToken.Parse` превращает строки, похожие на дату, в даты: читать с `DateParseHandling.None`.
+- Внутри `StartAssetEditing` `AssetDatabase.Contains` для только что созданного ассета ложно, а `CopySerialized` теряет значения: обновлять существующие ассеты
+  до него, проверять созданные после `StopAssetEditing` (`DataTableTools`).
 
 ## Не проверено
 
 macOS и Linux; проект с Render Pipeline или UI; перекомпиляция в большом проекте; отмена при нескольких открытых
 сценах; полностью заполненный диск; две настоящие сессии Claude Code с одним редактором; успешная сборка игры;
-перекомпиляция без перезагрузки домена в настоящем редакторе; окно в светлой теме; мост, установленный из git; `create_mesh` с `createObject` в HDRP; контрольные точки в проекте с тысячами крупных файлов (1000 файлов по 1 МБ: создание 46 с, восстановление около 110 с); Group Undo на каждый опрос у пользовательских долгих инструментов.
+перекомпиляция без перезагрузки домена в настоящем редакторе; окно в светлой теме; мост, установленный из git; `create_mesh` с `createObject` в HDRP; контрольные точки в проекте с тысячами крупных файлов (1000 файлов по 1 МБ: создание 46 с, восстановление около 110 с); Group Undo на каждый опрос у пользовательских долгих инструментов; частицы в HDRP; звук и эффекты частиц в настоящей игре; Tilemap в настоящей 2D-игре;
+`create_rule_tile` с пакетом Extras старше 6.0 (сборки нет); таблицы данных на настоящей таблице баланса и импорт 1000 ассетов за раз (время не измерено); запись настоящих клавиатуры, мыши и геймпада (XInput), потеря фокуса Game view во время записи и повтор в настоящей игре.
 `click_ui`: Canvas в режимах Screen Space Camera и World Space; панели UI Toolkit в 3D-мире; настоящий TextMeshPro (в тестах его заменяет `TMP_Text` с тем же именем); игра с одним лишь `InputSystemUIInputModule` и `PlayerInput`, у которого свой `UI Input Module`.

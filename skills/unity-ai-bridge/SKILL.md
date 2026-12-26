@@ -1,6 +1,6 @@
 ---
 name: unity-ai-bridge
-description: Work with a Unity project through the Unity AI Bridge MCP server. Load before using its tools (mcp__unity__*) or when a task concerns Unity - a scene, GameObject, component, prefab, C# script compilation, Play Mode, play-testing, uGUI or UI Toolkit, animation, Animator, terrain, materials, lighting, cameras, physics and colliders, NavMesh navigation, Unity tests, Project Settings, packages or a player build.
+description: Work with a Unity project through the Unity AI Bridge MCP server. Load before using its tools (mcp__unity__*) or when a task concerns Unity - a scene, GameObject, component, prefab, C# script compilation, Play Mode, play-testing, uGUI or UI Toolkit, animation, Animator, terrain, materials, lighting, cameras, particle effects, sound (AudioSource), 2D tile maps (Tilemap), ScriptableObject data tables (CSV/JSON), physics and colliders, NavMesh navigation, Unity tests, Project Settings, packages or a player build.
 ---
 
 # Unity AI Bridge
@@ -77,6 +77,10 @@ Every call costs a round trip, and every answer and picture stays in your contex
 | Colour, transparency, glow of a surface | `create_material` / `set_material`, then `assign_material` |
 | Lights; sky, ambient, fog; baked light | `set_light`; `set_environment`; `bake_lighting` |
 | Camera: create, aim, fit objects in the picture | `set_camera` (`lookAt`, `frame`) |
+| Game data tables (weapons, items, enemies as `ScriptableObject`): load, dump, check | `import_data_table` (`validateOnly` first), `export_data_table`, `check_data_references` |
+| 2D level of tiles: make, paint, read | `create_tiles`, `create_tilemap`, `paint_tiles`; `get_tilemap`; `create_rule_tile` if listed (needs the package `com.unity.2d.tilemap.extras`; installing it is the user's call) |
+| Particle effect: make it, look at it | `create_particle_effect`; `capture_particles` |
+| Sound source; what sounds in the running game | `set_audio_source`; `get_audio_state` |
 | Make objects solid / make them move | `add_collider` / `set_rigidbody` |
 | Ground below, free place, what blocks the way | `physics_query` |
 | What falls or touches, scene unchanged / drop objects into place | `simulate_physics` / `settle_physics` |
@@ -85,6 +89,7 @@ Every call costs a round trip, and every answer and picture stays in your contex
 | Look at the Editor scene / the running game | `get_scene_screenshot` / `get_game_screenshot` |
 | Read or wait for game state | `get_runtime_values`, `wait_until` |
 | Speed, position, health over a span of time | `watch_values` |
+| Repeat what the user did by hand, or a scenario of yours | `start_input_recording` / `simulate_input` `saveAs`, then `replay_input`; `list_input_recordings` |
 | What changed, by whom | `get_operation_history`, `get_changes_since` |
 | Result of a lost or long command | `get_operation` |
 | Anything no tool covers | say so; `execute_menu_item` / `execute_csharp` only with the user's consent |
@@ -153,6 +158,19 @@ not `OnMouseDown`).
 `set_runtime_value` does not write assets, but a runtime object taken from a `ScriptableObject` may still be that asset's
 data and keep the change.
 
+### Record and replay input
+
+Ask the user to play when you cannot reproduce what they describe (a bug found by hand, timing or feel you cannot script):
+
+1. `enter_play_mode` (the right scene), `start_input_recording` with a `name`, then ask the user to click into the Game view and
+   play, and to tell you or exit Play Mode when done. Only input with the Unity window focused is recorded.
+2. `stop_input_recording` (leaving Play Mode also keeps it). No events means the user did not play in the focused window.
+3. Later: `enter_play_mode` in the same scene, `replay_input` with `watch` and `screenshotEvery`. Check `sceneMatches`,
+   `screenMatches`, `note`. Physics and randomness are not repeated exactly: compare the watched values to see where it parts.
+
+Keep your own scenario for re-checking a fix with `simulate_input` `saveAs`, and check `savedAs` in its answer: without it `note` says why
+nothing was kept. Do not delete the user's recordings without their yes.
+
 ### UI
 
 All UI building tools are Edit Mode only.
@@ -218,6 +236,13 @@ materials are drawn flat. A SpriteRenderer shows its own sprite, not `surface.te
 
 `set_camera` (without `target`: a new one, orthographic in 2D). `lookAt` only turns it; `frame` (object list) moves it
 along its view so that they fit: check `framed`, then `get_scene_screenshot` (view Camera).
+
+### Sound and particles
+
+1. `create_particle_effect` with a `preset` and the values that differ, then `capture_particles` with `times` within the life of the
+   particles (an `explosion` is over in about 1 s) and read `note` and the counts. Other modules: `set_component_property`.
+2. `set_audio_source` (an object with several sources: the id of one), `enter_play_mode`, `get_audio_state`. No `rms` means not measured yet:
+   call again or read `warning`; 0 means playing but not heard. Then `exit_play_mode`.
 
 ### Physics
 
