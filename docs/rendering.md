@@ -17,6 +17,7 @@
 | `set_light` | `SceneWrite` | меняет свет или создаёт новый: `Directional`, `Point`, `Spot`, `Area`, `Global` (2D) |
 | `set_environment` | `SceneWrite`, Edit Mode | `skybox`, `ambient`, `fog`, `sun` активной сцены |
 | `bake_lighting` | `AssetWrite` (и `SceneWrite`), Edit Mode | запекает свет единственной открытой сцены, ждёт конца и сохраняет сцену |
+| `get_draw_order` | `ReadOnly` | что поверх чего рисуется в 2D; см. [tilemap.md](tilemap.md#слои-и-порядок-отрисовки) |
 | `set_camera` | `SceneWrite` | проекция, `fov` или `orthographicSize`, `clipping`, фон, слои, `lookAt`, `frame` |
 | `add_collider` | `SceneWrite` | коллайдер по форме объекта; `shape`, `isTrigger`, `physicsMaterial` |
 | `set_rigidbody` | `SceneWrite` | `Rigidbody` или `Rigidbody2D`: `mode2D`, `mass`, `isKinematic`, `useGravity`, `constraints` |
@@ -28,7 +29,7 @@
 | `find_nav_path` | `ReadOnly` | можно ли дойти из `from` в `to` |
 | `set_nav_agent` | `SceneWrite` | добавляет и настраивает `NavMeshAgent` |
 
-`ProjectSettingsWrite` по умолчанию выключен (Preferences > AI Bridge). `dryRun` есть у `assign_material`, `set_light`, `set_environment`,
+`ProjectSettingsWrite` по умолчанию выключен (Preferences > Playwarden). `dryRun` есть у `assign_material`, `set_light`, `set_environment`,
 `set_camera`, `add_collider`, `set_rigidbody`, `settle_physics` и `set_nav_agent`.
 
 ## Раскладка вдоль пути и простые сетки
@@ -201,7 +202,7 @@ settle_physics   { "seconds": 3 }
 
 ## Навигация
 
-`bake_navmesh` есть только с пакетом `com.unity.ai.navigation` (сборка `UnityAiBridge.Tools.Navigation`); `find_nav_path` и `set_nav_agent`
+`bake_navmesh` есть только с пакетом `com.unity.ai.navigation` (сборка `Playwarden.Tools.Navigation`); `find_nav_path` и `set_nav_agent`
 работают и без него по уже запечённой сетке.
 
 - `bake_navmesh` берёт единственную поверхность открытых сцен или создаёт её; `collect`: `All`, `Volume`, `Children`. Сцена должна быть хоть раз

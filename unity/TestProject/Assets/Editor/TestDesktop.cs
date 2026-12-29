@@ -8,10 +8,10 @@ using UnityEditor;
 
 // Test harness only, not part of the package: keeps the windows of a test editor on one virtual desktop of Windows,
 // so that the windows tests open do not show up on the desktop the user works on.
-// Active only in a test run (UAB_TEST_RUN=1, set by tools/test-unity.ps1 and by the E2E tests) and when the environment
-// variable UAB_TEST_DESKTOP holds a 1-based desktop number. The variable may be set for the whole machine, and opening
+// Active only in a test run (PWD_TEST_RUN=1, set by tools/test-unity.ps1 and by the E2E tests) and when the environment
+// variable PWD_TEST_DESKTOP holds a 1-based desktop number. The variable may be set for the whole machine, and opening
 // the project by hand must leave the windows where they are.
-// UAB_TEST_DESKTOP_LOG names a file for a trace of what it did.
+// PWD_TEST_DESKTOP_LOG names a file for a trace of what it did.
 //
 // A window hook (SetWinEventHook) reports a new window at once; a scan every 200 ms is the fallback.
 // Every new top-level window of the editor is moved to the desktop (IVirtualDesktopManager.MoveWindowToDesktop).
@@ -44,17 +44,17 @@ internal static class TestDesktop
             return;
         }
 
-        if (Environment.GetEnvironmentVariable("UAB_TEST_RUN") != "1")
+        if (Environment.GetEnvironmentVariable("PWD_TEST_RUN") != "1")
         {
             return;
         }
 
-        if (!int.TryParse(Environment.GetEnvironmentVariable("UAB_TEST_DESKTOP"), out var number) || number < 1)
+        if (!int.TryParse(Environment.GetEnvironmentVariable("PWD_TEST_DESKTOP"), out var number) || number < 1)
         {
             return;
         }
 
-        var log = Environment.GetEnvironmentVariable("UAB_TEST_DESKTOP_LOG");
+        var log = Environment.GetEnvironmentVariable("PWD_TEST_DESKTOP_LOG");
         LogPath = string.IsNullOrEmpty(log) ? null : log;
         Pid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
         var desktops = DesktopIds();

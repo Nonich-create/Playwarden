@@ -1,0 +1,30 @@
+{
+  "name": "Playwarden.Tools.Navigation",
+  "rootNamespace": "Playwarden.Tools.Navigation",
+  "references": [
+    "Playwarden.Sdk",
+    "Playwarden.Tools",
+    "Unity.AI.Navigation"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "Newtonsoft.Json.dll"
+  ],
+  "autoReferenced": false,
+  "defineConstraints": [
+    "PWD_AI_NAVIGATION"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.unity.ai.navigation",
+      "expression": "2.0.0",
+      "define": "PWD_AI_NAVIGATION"
+    }
+  ],
+  "noEngineReferences": false
+}

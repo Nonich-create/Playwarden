@@ -1,6 +1,6 @@
 # Протокол
 
-Обмен между сервером и редактором Unity. Исходники — `unity/com.unityaibridge/Protocol` (`Messages.cs`,
+Обмен между сервером и редактором Unity. Исходники — `unity/com.nonichcreate.playwarden/Protocol` (`Messages.cs`,
 `ProtocolConstants.cs`, `FrameCodec.cs`, `MessageSerializer.cs`, `InstanceInfo.cs`). Сервер компилирует те же файлы.
 Версия протокола: **2**. Это протокол между сервером и редактором; MCP между Claude Code и сервером — стандартный.
 
@@ -16,7 +16,7 @@
 
 ## Файл экземпляра
 
-`%LOCALAPPDATA%/UnityAiBridge/instances/<instanceId>.json`:
+`%LOCALAPPDATA%/Playwarden/instances/<instanceId>.json`:
 `instanceId, projectPath, unityVersion, pid, port, token, state`.
 `instanceId` — первые 12 hex-символов SHA-256 от нормализованного пути проекта. Файл пишется атомарно (через временный).
 При остановке агентов `state` = `Stopped`, порт остаётся открытым. Кнопка Disconnect в окне закрывает порт и удаляет файл, Connect пишет его заново с новым токеном.
@@ -132,13 +132,13 @@
 | `UXML_INVALID` | Unity не смог разобрать UXML или USS, которые записал `write_ui_document`; в ответе файлы и строки с ошибками, файлы возвращены как были |
 | `COMPILATION_FAILED` | код для `execute_csharp` не компилируется; ничего не запущено. В ответе `diagnostics[]{line, column, message}`. Этот код ставит только сервер |
 | `PROTOCOL_MISMATCH` | не та версия или нарушен порядок рукопожатия |
-| `AGENT_STOPPED` | пользователь остановил агентов кнопкой Emergency Stop в окне Window > Unity AI Bridge. Ничего не выполнялось и не менялось. Повторять нельзя: флаг снимает только пользователь кнопкой Start. Отказ приходит на любой вызов, в том числе с неверным `requestId`, на `get_compile_references` и на шаг `execute_batch` (пакет откатывается, как при отмене) |
+| `AGENT_STOPPED` | пользователь остановил агентов кнопкой Emergency Stop в окне Window > Playwarden. Ничего не выполнялось и не менялось. Повторять нельзя: флаг снимает только пользователь кнопкой Start. Отказ приходит на любой вызов, в том числе с неверным `requestId`, на `get_compile_references` и на шаг `execute_batch` (пакет откатывается, как при отмене) |
 | `TESTS_ALREADY_RUNNING` | прогон тестов уже идёт: начат через `run_tests`, начат пользователем в редакторе или ещё останавливается после отмены. Второй не начинается. Итог своего прогона отдаёт `get_operation`, остановить его можно через `cancel_operation` |
 | `PACKAGE_RESOLVE_FAILED` | `change_packages`: Unity не разрешил пакеты, имя не найдено, или скрипты с ними не компилируются. Записи этого вызова в `Packages/manifest.json` и `Packages/packages-lock.json` возвращены (чужие правки остаются), Unity прочитал их снова; в сообщении причина и ошибки компиляции |
 | `BUILD_TARGET_NOT_INSTALLED` | `build_player`, `switch_build_target`: у этого редактора нет модуля платформы. В подсказке перечислены установленные платформы; модули добавляет пользователь в Unity Hub |
 | `BUILD_TARGET_NOT_ACTIVE` | `build_player`: сборка делается только для активной платформы. Подсказка называет `switch_build_target` и предупреждает, что переимпорт проекта может идти десятки минут |
 | `UNITY_VERSION_NOT_INSTALLED` | `open_unity_project`, `restart_unity_editor`: в папках Unity Hub нет редактора версии из `ProjectVersion.txt`. Сервер ничего не скачивает и не открывает проект другой версией. Этот код ставит только сервер |
-| `BRIDGE_NOT_INSTALLED` | `open_unity_project`, `restart_unity_editor`: в `Packages/manifest.json` проекта нет пакета `com.unityaibridge` (и нет такой папки в `Packages/`), либо манифест не читается. Редактор не запускали. Этот код ставит только сервер |
+| `BRIDGE_NOT_INSTALLED` | `open_unity_project`, `restart_unity_editor`: в `Packages/manifest.json` проекта нет пакета `com.nonichcreate.playwarden` (и нет такой папки в `Packages/`), либо манифест не читается. Редактор не запускали. Этот код ставит только сервер |
 | `SHADER_PROPERTY_MISSING` | `create_material`, `set_material`: у шейдера нет такого свойства или ничего для слова из `surface`. Unity молча пропустила бы запись. Названы все такие имена и похожие на них; ничего не изменено |
 | `WRONG_PIPELINE_SHADER` | `create_material`: Render Pipeline проекта не рисует этот шейдер, объекты были бы пурпурными. Подсказка называет шейдер своего конвейера. `create_particle_effect`: у конвейера нет пригодного материала частиц, объект не создан |
 
@@ -175,13 +175,17 @@
 - у пробного прогона в последнем блоке `dryRun: true` и пояснение, что ничего не изменено;
 - текст длиннее 40 000 символов обрезается, и сервер советует листать, только если у инструмента есть параметр `cursor`.
 
-Инструменты сервера (`get_editor_status`, `select_unity_instance`, `get_operation`, `cancel_operation`, `execute_csharp`)
-в протокол редактора не входят: `get_operation` и `cancel_operation` лишь отправляют `query` и `cancel`, а `execute_csharp` — две
-команды `call`, о них ниже.
+Инструменты сервера (`get_editor_status`, `select_unity_instance`, `get_operation`, `cancel_operation`, `execute_csharp`,
+`get_tool_groups`, `set_tool_groups`) в протокол редактора не входят: `get_operation` и `cancel_operation` лишь отправляют `query` и `cancel`,
+а `execute_csharp` — две команды `call`, о них ниже. `get_tool_groups` и `set_tool_groups` редактора не касаются совсем: сервер получает от него
+полный `toolList` и показывает клиенту MCP только инструменты выбранных групп (группа — `category` из `ToolDescriptor`, пустая — `Custom`;
+`ToolCatalog.ShowGroups`). При запуске группы задаёт аргумент `--tool-groups A,B` (или `--tool-groups=A,B`), без него — переменная `PWD_TOOL_GROUPS`;
+`all` или пусто — все. `set_tool_groups` отбрасывает `null` и пустые имена: если после этого имён нет, список считается пустым. В файле `manifests/<instanceId>.json` список всегда полный. Неизвестное имя группы — `INVALID_ARGUMENTS`, пока список
+редактора известен, пустой список — всегда; до первого списка имена принимаются как есть, а те, которых в нём не оказалось, `get_tool_groups` отдаёт в `unknownGroups`.
 
 ## Запуск редактора (`open_unity_project`, `restart_unity_editor`, `quit_editor`)
 
-Пока редактора нет, плагина тоже нет, поэтому открывает и перезапускает его сервер (`src/UnityAiBridge.Server/Editor/EditorLauncher.cs`). Оба инструмента сервера
+Пока редактора нет, плагина тоже нет, поэтому открывает и перезапускает его сервер (`src/Playwarden.Server/Editor/EditorLauncher.cs`). Оба инструмента сервера
 в протокол редактора не входят. Оба не только читают (`readOnlyHint: false`) и запускают программу этого компьютера (`openWorldHint: true`), поэтому клиент спрашивает
 пользователя; `restart_unity_editor` ещё `destructiveHint: true`. Уровень доступа сервер не проверяет: пока редактор закрыт, настроек пользователя у него нет.
 
@@ -190,7 +194,7 @@
   у которого в `manifest.json` есть мост (`BRIDGE_NOT_INSTALLED`): открытие запускает код проекта. Открытый проект только выбирается (`alreadyOpen`). Проект, чей
   `Temp/UnityLockfile` занят, а моста на связи нет, — `WRONG_EDITOR_STATE`; забытый после сбоя файл не мешает. Аргументы процесса — по одному (`ArgumentList`), без оболочки:
   пробелы и `&` в пути безопасны. Рабочая папка процесса — проект. Окружение — то, что у сервера, без переменных клиента и моста (`CLAUDE*`, `ANTHROPIC_*`, `MCP_*`, `CURSOR_*`,
-  `CODEX_*`, `UNITY_AI_BRIDGE*`, `AI_AGENT`, `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS`); имена убранных пишутся в журнал сервера. Отдельный `-logFile` лежит в `%LOCALAPPDATA%/UnityAiBridge/editors` (пять последних; `get_editor_status` читает его, если он новее
+  `CODEX_*`, `PLAYWARDEN*`, `AI_AGENT`, `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS`); имена убранных пишутся в журнал сервера. Отдельный `-logFile` лежит в `%LOCALAPPDATA%/Playwarden/editors` (пять последних; `get_editor_status` читает его, если он новее
   `Editor.log`). Ждёт файл экземпляра до 10 минут и сообщает о ходе (`progress`), потом выбирает этот редактор для сеанса, **и когда открыто несколько**, и ждёт до двух минут
   готового соединения. Ответ: `opened`, `alreadyOpen`, `projectPath`, `unityVersion`, `pid`, `instanceId`, `state`, `seconds`, `logFile`, `note`; при Emergency Stop в `note` об этом сказано.
 - Неудачный запуск — `error` и второй блок `{pid, stillRunning, logFile, compileErrors[], compileErrorsNote}`. Из журнала Unity наружу выходят **только строки `error CS`** (до 50,
@@ -215,6 +219,7 @@
 | Инструмент | Уровень | Параметры | Ответ |
 |---|---|---|---|
 | `get_operation_history` | `ReadOnly` | `limit` (1-500, по умолчанию 50), `cursor`, `tool`, `onlyChanges` | `operations[]{requestId, tool, client, time, state, summary, changedObjects[], changedFiles[], objectsNotListed, filesNotListed, mayHaveChangedMore}` (плюс `undone`, `rolledBack`, `dryRun`, `playMode`, когда они есть), `nextCursor`, `total` |
+| `get_tool_usage` | `ReadOnly` | `limit` (1-500, по умолчанию 50), `cursor`, `includeUnused` | `tools[]{tool, category, calls, failed, errors[]{code, count}, averageSeconds, maxSeconds, lastCalled}` (сначала самые частые), `total`, `nextCursor`, `commands`, `since`. Считает записи журнала команд (шаги `execute_batch` — нет, только сам пакет); время — от вызова инструмента до итога, без прерванных и отменённых команд |
 | `get_changes_since` | `ReadOnly` | `revision`, `limit`, `cursor` | `revision`, `created[]`, `changed[]`, `deleted[]` (элемент — `{target, source: agent\|user}`), `fullRefreshRequired` для недействительной ревизии, `nextCursor` |
 | `create_checkpoint` | `AssetWrite`, Edit Mode | `name` | `id`, `name`, `bytes`, `fileCount`, `removed[]` |
 | `list_checkpoints` | `ReadOnly` | — | точки, новые первыми, и незаконченное восстановление |
@@ -227,10 +232,10 @@
 ## Выполнение C# (`execute_csharp`)
 
 Параметры: `code` (до 50 000 символов) и `timeoutMs` (от 1000 до 600 000, по умолчанию 60 000). Нужен уровень `CodeExecution`; он
-выключен, пока пользователь не включит его в Preferences > AI Bridge. Остальные уровни код не ограничивают: он работает со всеми правами редактора.
+выключен, пока пользователь не включит его в Preferences > Playwarden. Остальные уровни код не ограничивают: он работает со всеми правами редактора.
 
 `code` — тело метода: `using` в начале, затем операторы, после них объявления типов. `ctx` — `ToolContext`, результат отдаёт `return`.
-Язык — C# 9, без `await`. Подключены `System`, `System.Collections.Generic`, `System.Linq`, `UnityEngine`, `UnityEditor`, `UnityAiBridge.Sdk`;
+Язык — C# 9, без `await`. Подключены `System`, `System.Collections.Generic`, `System.Linq`, `UnityEngine`, `UnityEditor`, `Playwarden.Sdk`;
 `Object` и `Random` — из `UnityEngine`.
 
 Сервер отправляет редактору две команды. В `toolList` их нет, агент вызвать их не может, и обе требуют `CodeExecution`:

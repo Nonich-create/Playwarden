@@ -1,22 +1,22 @@
 # Свои инструменты
 
 Инструмент — публичный static-метод с атрибутом `[BridgeTool]`. Мост находит его сам после компиляции, правок сервера не нужно.
-Пример из пакета: `unity/com.unityaibridge/Samples~/CustomTool/ForestTool.cs` (Package Manager > Unity AI Bridge > Samples > Custom tool).
+Пример из пакета: `unity/com.nonichcreate.playwarden/Samples~/CustomTool/ForestTool.cs` (Package Manager > Playwarden > Samples > Custom tool).
 
 ## Где лежит код
 
-Сборка инструмента ссылается только на `UnityAiBridge.Sdk` и собирается только для редактора:
+Сборка инструмента ссылается только на `Playwarden.Sdk` и собирается только для редактора:
 
 ```json
 {
   "name": "MyProject.AiTools",
-  "references": ["UnityAiBridge.Sdk"],
+  "references": ["Playwarden.Sdk"],
   "includePlatforms": ["Editor"]
 }
 ```
 
-Без asmdef подойдёт любой скрипт в папке `Editor`. Встроенные инструменты лежат в `UnityAiBridge.Tools` и `UnityAiBridge.Editor`.
-Если имя уже занято, лишний инструмент исключается, а в консоли появляется ошибка с префиксом `[AI Bridge]`.
+Без asmdef подойдёт любой скрипт в папке `Editor`. Встроенные инструменты лежат в `Playwarden.Tools` и `Playwarden.Editor`.
+Если имя уже занято, лишний инструмент исключается, а в консоли появляется ошибка с префиксом `[Playwarden]`.
 Встроенный инструмент заменить нельзя: при совпадении имён побеждает встроенный.
 
 ## Атрибут
@@ -26,7 +26,7 @@
 
 | Свойство | По умолчанию | Смысл |
 |---|---|---|
-| `Category` | `"Custom"` | группа, которую пользователь выключает целиком |
+| `Category` | `"Custom"` | группа, которую пользователь выключает целиком; по ней же сервер показывает или скрывает инструменты в сеансе (README, «Группы инструментов») |
 | `Access` | `SceneWrite` | уровень, который должен быть включён. Для инструмента, который ничего не меняет, ставьте `ReadOnly` |
 | `Modes` | `Any` | `Edit`, `Play` или `Any` |
 | `Destructive` | `false` | клиент может спросить пользователя |
@@ -151,14 +151,14 @@ public sealed class WaitForFlag : IResumableCompletion
 ```json
 {
   "name": "MyProject.AiTools.Acme",
-  "references": ["UnityAiBridge.Sdk", "Acme.Terrain"],
+  "references": ["Playwarden.Sdk", "Acme.Terrain"],
   "includePlatforms": ["Editor"]
 }
 ```
 
 ```csharp
 using Acme.Terrain;
-using UnityAiBridge.Sdk;
+using Playwarden.Sdk;
 
 public static class AcmeTerrainTools
 {

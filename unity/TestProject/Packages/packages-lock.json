@@ -165,8 +165,8 @@
         "com.unity.modules.imgui": "1.0.0"
       }
     },
-    "com.unityaibridge": {
-      "version": "file:../../com.unityaibridge",
+    "com.nonichcreate.playwarden": {
+      "version": "file:../../com.nonichcreate.playwarden",
       "depth": 0,
       "source": "local",
       "dependencies": {

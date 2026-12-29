@@ -1,0 +1,32 @@
+{
+  "name": "com.nonichcreate.playwarden",
+  "version": "0.1.0",
+  "displayName": "Playwarden",
+  "description": "AI agent bridge for Unity: lets AI agents read and change a project through the editor. Not affiliated with Unity Technologies.",
+  "unity": "6000.3",
+  "license": "MIT",
+  "dependencies": {
+    "com.unity.modules.ai": "1.0.0",
+    "com.unity.modules.animation": "1.0.0",
+    "com.unity.modules.audio": "1.0.0",
+    "com.unity.modules.imageconversion": "1.0.0",
+    "com.unity.modules.imgui": "1.0.0",
+    "com.unity.modules.particlesystem": "1.0.0",
+    "com.unity.modules.physics": "1.0.0",
+    "com.unity.modules.physics2d": "1.0.0",
+    "com.unity.modules.screencapture": "1.0.0",
+    "com.unity.modules.terrain": "1.0.0",
+    "com.unity.modules.terrainphysics": "1.0.0",
+    "com.unity.modules.tilemap": "1.0.0",
+    "com.unity.modules.ui": "1.0.0",
+    "com.unity.modules.uielements": "1.0.0",
+    "com.unity.nuget.newtonsoft-json": "3.2.1"
+  },
+  "samples": [
+    {
+      "displayName": "Custom tool",
+      "description": "A tool for agents that a project adds by itself: generate_forest.",
+      "path": "Samples~/CustomTool"
+    }
+  ]
+}

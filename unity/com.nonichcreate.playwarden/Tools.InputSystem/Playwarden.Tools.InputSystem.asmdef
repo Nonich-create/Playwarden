@@ -1,0 +1,30 @@
+{
+  "name": "Playwarden.Tools.InputSystem",
+  "rootNamespace": "Playwarden.Tools.InputBackend",
+  "references": [
+    "Playwarden.Sdk",
+    "Playwarden.Tools",
+    "Unity.InputSystem"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": true,
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "Newtonsoft.Json.dll"
+  ],
+  "autoReferenced": false,
+  "defineConstraints": [
+    "PWD_INPUT_SYSTEM"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.unity.inputsystem",
+      "expression": "1.11.0",
+      "define": "PWD_INPUT_SYSTEM"
+    }
+  ],
+  "noEngineReferences": false
+}

@@ -1,0 +1,30 @@
+{
+  "name": "Playwarden.Tools.Tilemap",
+  "rootNamespace": "Playwarden.Tools.RuleTiles",
+  "references": [
+    "Playwarden.Sdk",
+    "Playwarden.Tools",
+    "Unity.2D.Tilemap.Extras"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "Newtonsoft.Json.dll"
+  ],
+  "autoReferenced": false,
+  "defineConstraints": [
+    "PWD_TILEMAP_EXTRAS"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.unity.2d.tilemap.extras",
+      "expression": "6.0.0",
+      "define": "PWD_TILEMAP_EXTRAS"
+    }
+  ],
+  "noEngineReferences": false
+}

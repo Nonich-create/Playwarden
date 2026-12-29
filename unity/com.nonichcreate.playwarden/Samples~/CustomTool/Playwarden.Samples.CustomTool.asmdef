@@ -1,0 +1,18 @@
+{
+  "name": "Playwarden.Samples.CustomTool",
+  "rootNamespace": "Playwarden.Samples.CustomTool",
+  "references": [
+    "Playwarden.Sdk"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": false,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

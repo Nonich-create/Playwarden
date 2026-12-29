@@ -15,6 +15,7 @@
 | Дать объекту Animator, контроллер, аватар | `set_animator` | `SceneWrite` | Edit |
 | Проверить анимацию объекта | `validate_animation` | `ReadOnly` | Edit |
 | Увидеть клип кадрами | `preview_animation` | `ReadOnly` | Edit |
+| Клипы и контроллер персонажа на 4 или 8 направлений | `create_directional_animations` | `AssetWrite` | Edit |
 
 ## Клипы
 
@@ -102,6 +103,35 @@
 Затем `set_animator` с `target`, `controller` и (для гуманоида) `avatar`: добавит `Animator`, если его нет; пустая строка убирает контроллер или аватар.
 Принимает объект сцены или место внутри префаба (`Assets/Hero.prefab#/Hero`). Контроллер может быть `AnimatorOverrideController`.
 
+## Анимации по направлениям
+
+`create_directional_animations(folder, controller, directions, actions, frameRate?)` делает набор 2D-персонажа за один вызов. Кадры — спрайты
+(лист режет `slice_sprite_sheet`, см. [docs/tilemap.md](tilemap.md), раздел «Листы спрайтов и Sprite Atlas»).
+
+- `directions`: `4` (`S`, `W`, `N`, `E`) или `8` (`S`, `SW`, `W`, `NW`, `N`, `NE`, `E`, `SE`).
+- `actions[]`: `{name, loop?, frames}`; `frames` — для каждого направления список спрайтов по порядку показа. `loop` по умолчанию `false`,
+  `frameRate` — 12 кадров в секунду на все клипы.
+- Клипы `<folder>/<action>_<направление>.anim` меняют `m_Sprite` у `SpriteRenderer` объекта, на котором стоит `Animator`.
+- Контроллер: параметры `DirX`, `DirY` (float) и `Action` (int); на действие — состояние с blend tree `2DSimple`; первое действие — состояние по
+  умолчанию; переход из `Any` при `Action == i` (номер в `actions`, с 0), длительность 0, без перехода в себя.
+- Точки blend tree: `S (0, -1)`, `W (-1, 0)`, `N (0, 1)`, `E (1, 0)`, диагонали — `±0.707`.
+
+Всё проверяется до первого файла: у действия есть каждое направление и хотя бы один кадр, пути свободны (`ASSET_EXISTS`), папки существуют.
+Имя действия — без точек, косой черты и пробелов по краям, не `Any`, `Entry`, `Exit`; имена, различающиеся только регистром, и лишние
+направления отклоняются. Существующие файлы не меняются: изменить готовый набор — `update_animation_clip` и `apply_animator_controller`.
+
+```json
+{ "tool": "create_directional_animations",
+  "folder": "Assets/Anim/Hero", "controller": "Assets/Anim/Hero/Hero.controller", "directions": 4,
+  "actions": [ { "name": "Walk", "loop": true, "frames": {
+    "S": ["Assets/Art/Hero.png#Hero_0", "Assets/Art/Hero.png#Hero_1"], "W": ["Assets/Art/Hero.png#Hero_2"],
+    "N": ["Assets/Art/Hero.png#Hero_3"], "E": ["Assets/Art/Hero.png#Hero_4"] } } ] }
+```
+
+Затем `set_animator` объекту со `SpriteRenderer` и `validate_animation`. Игра задаёт `DirX`, `DirY` и `Action` сама. `DirX = DirY = 0` (так контроллер и
+начинает) — не направление: какой кадр покажет Unity, не определено. Поэтому игра задаёт направление сразу и, когда персонаж остановился, оставляет последнее, а не
+передаёт нулевой вектор движения. При 4 направлениях так же не определена точная диагональ.
+
 ## Проверка и просмотр
 
 `validate_animation(target)` берёт контроллер из `Animator` объекта и находит то, о чём Unity молчит. Каждая находка называет, что делать:
@@ -133,4 +163,5 @@ Timeline и Cinemachine, скелет, веса и ретаргетинг мод
 ## Что не проверено
 
 Клипы гуманоидов на настоящей модели; просмотр в SRP-проекте; отказ сохранения из-за настоящей системы контроля версий (в тестах — `OnWillSaveAssets`).
-Имя объекта с косой чертой Unity проигрывает только при `Animator` на корне.
+Имя объекта с косой чертой Unity проигрывает только при `Animator` на корне. `create_directional_animations`: тесты Unity написаны, но не запускались;
+настоящий персонаж в игре.

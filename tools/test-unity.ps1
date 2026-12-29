@@ -16,8 +16,8 @@ Starts the editor with a window, for tests that take screenshots.
 .PARAMETER Desktop
 Number of the Windows virtual desktop (1-based) for the windows of the editor, so that windows the tests open
 do not appear on the desktop you work on. 0 leaves them where Windows puts them. Without this parameter the
-number is taken from the environment variable UAB_TEST_DESKTOP (set it for the machine or the user).
-Done by Assets/Editor/TestDesktop.cs of the test project, which acts only when UAB_TEST_RUN is 1.
+number is taken from the environment variable PWD_TEST_DESKTOP (set it for the machine or the user).
+Done by Assets/Editor/TestDesktop.cs of the test project, which acts only when PWD_TEST_RUN is 1.
 
 .PARAMETER Quick
 Leaves out the tests of the category Slow; tests marked [Explicit] do not run either. A full run is still needed
@@ -128,12 +128,12 @@ if ($PSBoundParameters.ContainsKey('Desktop')) {
     $source = '-Desktop'
 }
 else {
-    $testDesktop = $env:UAB_TEST_DESKTOP
-    $source = 'UAB_TEST_DESKTOP'
+    $testDesktop = $env:PWD_TEST_DESKTOP
+    $source = 'PWD_TEST_DESKTOP'
     # TestDesktop.cs ignores anything but a number from 1.
     $number = 0
     if ($testDesktop -and -not ([int]::TryParse($testDesktop, [ref]$number) -and $number -ge 1 -and $number -le 64)) {
-        Write-Host "WARNING: UAB_TEST_DESKTOP is '$testDesktop', not a desktop number from 1 to 64; it is ignored." -ForegroundColor Yellow
+        Write-Host "WARNING: PWD_TEST_DESKTOP is '$testDesktop', not a desktop number from 1 to 64; it is ignored." -ForegroundColor Yellow
         $testDesktop = $null
     }
 }
@@ -141,16 +141,16 @@ if ($testDesktop) { Write-Host "Windows of the editor go to virtual desktop $tes
 else { Write-Host 'Windows of the editor stay where Windows puts them.' }
 # Not Start-Process -Wait: it also waits for child processes, such as the licensing client.
 # The editor inherits the environment of this process.
-$previousDesktop = $env:UAB_TEST_DESKTOP
-$previousRun = $env:UAB_TEST_RUN
-$env:UAB_TEST_DESKTOP = $testDesktop
-$env:UAB_TEST_RUN = '1'
+$previousDesktop = $env:PWD_TEST_DESKTOP
+$previousRun = $env:PWD_TEST_RUN
+$env:PWD_TEST_DESKTOP = $testDesktop
+$env:PWD_TEST_RUN = '1'
 try {
     $process = Start-Process -FilePath $unity -ArgumentList $commandLine -PassThru
 }
 finally {
-    $env:UAB_TEST_DESKTOP = $previousDesktop
-    $env:UAB_TEST_RUN = $previousRun
+    $env:PWD_TEST_DESKTOP = $previousDesktop
+    $env:PWD_TEST_RUN = $previousRun
 }
 $script:started = $true
 $null = $process.Handle # without this ExitCode stays empty

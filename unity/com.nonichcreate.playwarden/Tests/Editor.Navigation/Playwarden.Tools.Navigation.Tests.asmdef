@@ -1,0 +1,38 @@
+{
+  "name": "Playwarden.Tools.Navigation.Tests",
+  "rootNamespace": "Playwarden.Tools.Navigation.Tests",
+  "references": [
+    "UnityEngine.TestRunner",
+    "UnityEditor.TestRunner",
+    "Playwarden.Protocol",
+    "Playwarden.Sdk",
+    "Playwarden.Editor",
+    "Playwarden.Tools",
+    "Playwarden.Tools.Navigation",
+    "Playwarden.Editor.Tests",
+    "Unity.AI.Navigation"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "Newtonsoft.Json.dll",
+    "nunit.framework.dll"
+  ],
+  "autoReferenced": false,
+  "defineConstraints": [
+    "UNITY_INCLUDE_TESTS",
+    "PWD_AI_NAVIGATION"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.unity.ai.navigation",
+      "expression": "2.0.0",
+      "define": "PWD_AI_NAVIGATION"
+    }
+  ],
+  "noEngineReferences": false
+}

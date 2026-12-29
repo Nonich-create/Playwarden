@@ -1,9 +1,9 @@
-# Unity AI Bridge
+# Playwarden
 
-Мост между Claude и редактором Unity. Состоит из трёх частей:
+AI agent bridge for Unity. Мост между Claude и редактором Unity. Состоит из трёх частей:
 
-- MCP-сервер на .NET 10 (`src/UnityAiBridge.Server`). Claude Code запускает его как дочерний процесс.
-- Пакет Unity `com.unityaibridge` (`unity/com.unityaibridge`). Он работает в редакторе и выполняет команды.
+- MCP-сервер на .NET 10 (`src/Playwarden.Server`). Claude Code запускает его как дочерний процесс.
+- Пакет Unity `com.nonichcreate.playwarden` (`unity/com.nonichcreate.playwarden`). Он работает в редакторе и выполняет команды.
 - SDK для своих инструментов. Он лежит в том же пакете.
 
 Через мост Claude читает сцену, создаёт и меняет объекты и компоненты, смотрит консоль, перекомпилирует скрипты,
@@ -15,7 +15,8 @@
 
 - Мост меняет живой проект. Сделайте копию проекта или держите его под системой контроля версий до первого подключения.
 - Отмена (`undo_operation`) работает не всегда и не для всего (что возвращает Undo, копии файлов и контрольные точки — [docs/undo-and-checkpoints.md](docs/undo-and-checkpoints.md)):
-  - Undo не возвращает работу `execute_csharp` мимо `Undo` и `ctx.Files`, пункты меню, игру и перекомпиляцию; запись истории такой команды помечена `mayHaveChangedMore`;
+  - Undo не возвращает работу `execute_csharp` мимо `Undo` и `ctx.Files`, пункты меню, команды игры (`run_game_command`), саму игру и перекомпиляцию; записи истории кода, пунктов меню и команд игры помечены `mayHaveChangedMore`;
+  - сохранения игры (`set_save_data`, `restore_saves`) Undo не возвращает: только `restore_saves` из снимка;
   - повтора нет, отмена задевает и более поздние операции;
   - команды, выполненные до перезапуска редактора, не отменяются;
   - команды, выполненные в Edit Mode, не отменяются в Play Mode: сначала `exit_play_mode`;
@@ -33,6 +34,8 @@
 - Уровни доступа защищают от ошибок агента, а не от злого умысла. Агент с доступом к shell может обойти их, например
   отредактировать файлы проекта напрямую. То же с `ScriptWrite`, который включён по умолчанию: скрипт работает в редакторе со всеми его правами и
   может сделать то, что запрещают остальные переключатели, а код `execute_csharp` (`CodeExecution`) делает это сразу.
+- `run_game_command` (`SceneWrite`, включён по умолчанию) выполняет в идущей игре методы, которые игра сама пометила для агента. Правки ассетов (`ScriptableObject`), файлов и
+  `PlayerPrefs`, сделанные таким методом, остаются и после игры. Не нужно — выключите инструмент или категорию `Play` в Preferences > Playwarden.
 - Emergency Stop отказывает всем вызовам, но не останавливает уже запущенный код: обработчики, потоки и скрипты проекта, а также цикл, который
   держит редактор. Уберите скрипт (Undo, контрольная точка) и дайте Unity скомпилировать или перезапустите редактор.
 - Контрольные точки (`create_checkpoint`, `restore_checkpoint`) копируют все файлы `Assets`, `Packages` и `ProjectSettings`. Восстановление теряет всё, что изменено
@@ -75,40 +78,40 @@
 ## Установка пакета в проект Unity
 
 Вариант 1. В Unity: Window > Package Manager > «+» > Add package from disk, выберите
-`unity/com.unityaibridge/package.json`.
+`unity/com.nonichcreate.playwarden/package.json`.
 
 Вариант 2. В `Packages/manifest.json` проекта добавьте путь к пакету:
 
 ```json
-"com.unityaibridge": "file:C:/Net/Unity AI Bridge/unity/com.unityaibridge"
+"com.nonichcreate.playwarden": "file:C:/path/to/playwarden/unity/com.nonichcreate.playwarden"
 ```
 
 Пакет сам подтянет `com.unity.nuget.newtonsoft-json` 3.2.1. После импорта и компиляции мост стартует сам, окно не нужно.
-Проверка: в Preferences появилась страница AI Bridge.
+Проверка: в Preferences появилась страница Playwarden.
 
 Тесты пакета видны только в проектах, где пакет перечислен в `testables` файла `manifest.json`
 (как в `unity/TestProject`).
 
 ### Уровни доступа
 
-Страница Preferences > AI Bridge включает и выключает уровни доступа, категории и отдельные инструменты.
+Страница Preferences > Playwarden включает и выключает уровни доступа, категории и отдельные инструменты.
 По умолчанию включены `ReadOnly`, `SceneWrite`, `AssetWrite`, `ScriptWrite`. Остальные пять выключены:
 `ProjectSettingsWrite`, `PackageManagement`, `BuildExecution`, `CodeExecution`, `Administrative`.
-Настройки лежат в `EditorPrefs` (ключ `UnityAiBridge.<instanceId>.access`), а не в файлах проекта, и не попадают в
+Настройки лежат в `EditorPrefs` (ключ `Playwarden.<instanceId>.access`), а не в файлах проекта, и не попадают в
 репозиторий. Отказ называет нужный переключатель, например `the access level 'ScriptWrite' is turned off`.
 
 ### Batchmode
 
-В batchmode мост молчит. Чтобы запустить его, задайте переменную окружения `UNITY_AI_BRIDGE=1`.
+В batchmode мост молчит. Чтобы запустить его, задайте переменную окружения `PLAYWARDEN=1`.
 Процессы импорта ассетов мост пропускает всегда.
 
 ## Публикация сервера
 
 ```powershell
-dotnet publish src/UnityAiBridge.Server -c Release -p:PublishSingleFile=true -p:SelfContained=false -o dist
+dotnet publish src/Playwarden.Server -c Release -p:PublishSingleFile=true -p:SelfContained=false -o dist
 ```
 
-Результат: `dist/UnityAiBridge.Server.exe` (около 13,8 МБ: в нём Roslyn для `execute_csharp`; без него было 3,6 МБ; нужен установленный .NET 10) и `.pdb`.
+Результат: `dist/Playwarden.Server.exe` (около 13,8 МБ: в нём Roslyn для `execute_csharp`; без него было 3,6 МБ; нужен установленный .NET 10) и `.pdb`.
 Каталог `dist` в `.gitignore`.
 
 Про размер. Команда с `--self-contained false` дала exe в 76 МБ. Та же сборка с `-p:SelfContained=false`
@@ -123,11 +126,23 @@ dotnet publish src/UnityAiBridge.Server -c Release -p:PublishSingleFile=true -p:
 (она меняет ваши настройки Claude Code):
 
 ```powershell
-claude mcp add unity -- "C:\Net\Unity AI Bridge\dist\UnityAiBridge.Server.exe"
+claude mcp add unity -- "C:\path\to\playwarden\dist\Playwarden.Server.exe"
 ```
 
 Без `--scope` действует область `local`: сервер доступен только в этом проекте. С `--scope user` он запускался бы в сессиях
 Claude Code во всех папках. Тогда сессия вне проектов Unity могла бы без вопроса менять единственный открытый проект.
+
+### Группы инструментов
+
+Каждый инструмент в списке MCP занимает контекст агента, даже если не нужен: полный список — около 200 КБ схем. Группа — это категория
+инструмента (`Scene`, `Asset`, `UI`, `Terrain`, `Play` и другие, у своих инструментов без категории — `Custom`). По умолчанию сеанс видит все группы.
+
+- При запуске: аргумент `--tool-groups Scene,Asset,Editor` (или `--tool-groups=Scene,Asset,Editor`) или переменная `PWD_TOOL_GROUPS` (аргумент важнее); `all` или пусто — все группы.
+  Лишнее имя не ошибка: такой группы просто нет, сервер пишет об этом в свой журнал, а `get_tool_groups` называет его в `unknownGroups`.
+  Пример: `claude mcp add unity -- "C:\path\to\playwarden\dist\Playwarden.Server.exe" --tool-groups Scene,Components,Asset,Prefab,Editor`.
+- В сеансе: `get_tool_groups` показывает группы, число инструментов и какие видны; `set_tool_groups(groups)` оставляет названные (`["all"]` — все); пустой список и неизвестное имя отклоняются.
+  Клиент получает `tools/list_changed`. Выбор живёт до конца сеанса и переживает перезагрузку скриптов.
+- Инструменты самого сервера видны всегда. Скрытая группа — не запрет: это экономия контекста, а доступ по-прежнему решают уровни и выключатели в редакторе.
 
 ### Какой редактор выбирает сервер
 
@@ -139,7 +154,7 @@ Claude Code во всех папках. Тогда сессия вне прое�
 
 Выбранный редактор сервер сам не меняет. Перейти на другой можно только через `select_unity_instance`.
 Если Unity ещё закрыта, `get_editor_status` всё равно отвечает и говорит, почему команды не выполняются.
-Последний список инструментов сервер хранит в `%LOCALAPPDATA%/UnityAiBridge/manifests`, поэтому клиент видит
+Последний список инструментов сервер хранит в `%LOCALAPPDATA%/Playwarden/manifests`, поэтому клиент видит
 полный список и без запущенной Unity.
 
 Клиенты на протоколе MCP 2026-07-28 получают изменения списка инструментов только после `subscriptions/listen`.
@@ -147,8 +162,8 @@ Claude Code во всех папках. Тогда сессия вне прое�
 
 ## Скилл для Claude Code
 
-В `skills/unity-ai-bridge` лежит скилл: с чего начать, сценарии, какой инструмент когда брать, частые ошибки и что делать только с согласия пользователя.
-Скопируйте папку в `<проект>/.claude/skills/` или в `~/.claude/skills/`. Подробнее — [skills/unity-ai-bridge/README.md](skills/unity-ai-bridge/README.md).
+В `skills/playwarden` лежит скилл: с чего начать, сценарии, какой инструмент когда брать, частые ошибки и что делать только с согласия пользователя.
+Скопируйте папку в `<проект>/.claude/skills/` или в `~/.claude/skills/`. Подробнее — [skills/playwarden/README.md](skills/playwarden/README.md).
 
 ## Что видит агент
 
@@ -161,7 +176,8 @@ Claude Code во всех папках. Тогда сессия вне прое�
 
 ## Инструменты
 
-Сервер: `get_editor_status` (отвечает и без открытой Unity), `select_unity_instance`, `get_operation`, `cancel_operation`.
+Сервер: `get_editor_status` (отвечает и без открытой Unity), `select_unity_instance`, `get_operation`, `cancel_operation`,
+`get_tool_groups` и `set_tool_groups` (какие группы инструментов видит сеанс, см. «Группы инструментов»).
 Запуск редактора: `open_unity_project` и `restart_unity_editor` (сервер; закрытый проект открывается версией из `ProjectVersion.txt` из папок Unity Hub, только с мостом в `manifest.json`),
 `quit_editor` (`Administrative`, выключен по умолчанию; отказывает при несохранённой работе). Подробности — [docs/protocol.md](docs/protocol.md).
 
@@ -181,11 +197,19 @@ Claude Code во всех папках. Тогда сессия вне прое�
 
 - время: `pause_game`, `resume_game`, `step_frames`, `set_time_scale` (`SceneWrite`), `wait_game_time` (`ReadOnly`);
 - состояние: `get_runtime_values`, `wait_until`, `watch_values`, `get_runtime_errors` (`ReadOnly`), `set_runtime_value` (`SceneWrite`);
+- команды игры (методы, которые игра пометила атрибутом `AgentCommandAttribute`): `list_game_commands` (`ReadOnly`, работает и в Edit Mode), `run_game_command` (`SceneWrite`); [docs/playtest.md](docs/playtest.md), раздел «Команды игры»;
 - снимки (`ReadOnly`): `get_game_screenshot`, `capture_sequence`;
 - ввод (`SceneWrite`): `simulate_input`;
 - запись и повтор ввода (нужен Input System): `start_input_recording`, `stop_input_recording`, `list_input_recordings` (`ReadOnly`), `replay_input` (`SceneWrite`),
   `delete_input_recording` (`AssetWrite`, необратимо). Человек играет — агент повторяет и смотрит, что вышло;
 - интерфейс: `list_interactive_ui` (`ReadOnly`), `click_ui` (`SceneWrite`).
+
+Сохранения игры — файлы в `Application.persistentDataPath` и ключи `PlayerPrefs` (категория `Play`, работают и без игры; подробности — [docs/playtest.md](docs/playtest.md), раздел «Сохранения игры»):
+
+- чтение: `get_save_data` (`ReadOnly`) — список файлов, ключей и снимков или один файл;
+- правка: `set_save_data` (`SceneWrite`, включён по умолчанию) — записать и удалить файлы и ключи вне проекта одним вызовом; перед первой правкой сеанса редактора мост сам делает снимок;
+- снимки: `snapshot_saves`, `restore_saves` (`SceneWrite`, только Edit Mode), `delete_save_snapshot` (`SceneWrite`). `restore_saves` и `delete_save_snapshot` необратимы.
+  `undo_operation` и контрольные точки сохранения не возвращают. Ключи перечисляются только в Windows.
 
 Пример: `list_interactive_ui`, затем `click_ui` по кнопке, `wait_until` по полю игры и `get_game_screenshot`.
 Пример повтора: `enter_play_mode`, `start_input_recording`, человек играет и выходит из игры; затем `enter_play_mode` и `replay_input` с `watch`.
@@ -194,20 +218,23 @@ Claude Code во всех папках. Тогда сессия вне прое�
 Контроль изменений (категория `Editor`; подробности и границы — [docs/undo-and-checkpoints.md](docs/undo-and-checkpoints.md)):
 
 - история: `get_operation_history` (что изменила каждая команда), `get_changes_since` (что изменилось с прошлой проверки, у каждого изменения источник `agent` или `user`) — `ReadOnly`;
+- статистика: `get_tool_usage` (`ReadOnly`) — по каждому инструменту число команд, сколько не удалось и с какими кодами, среднее и наибольшее время, последний вызов;
+  с `includeUnused` — и инструменты без единого вызова. Считаются только команды, которые ещё хранит журнал; отказ до запуска инструмента (неверные аргументы, нет доступа) в журнал не попадает, шаги `execute_batch` отдельно не считаются;
 - контрольные точки: `create_checkpoint`, `delete_checkpoint` (`AssetWrite`), `list_checkpoints` (`ReadOnly`), `restore_checkpoint` (`Administrative`, выключен по умолчанию);
 - пакет: `execute_batch` (до 50 шагов одной командой и одной отменой, ссылки `$steps[0].id`, откат при ошибке, `dryRun`; уровень каждого шага проверяется до первого);
   пробный прогон (`dryRun`) есть у инструментов, которые его объявили;
 - код: `execute_csharp` (уровень `CodeExecution`, выключен по умолчанию; текст кода виден в журнале и в окне; песочницы нет).
 
-Окно `Window > Unity AI Bridge`: состояние, история с кнопкой Undo, контрольные точки, уровни и инструменты. Кнопка Emergency Stop отказывает всем вызовам
+Окно `Window > Playwarden`: состояние, история с кнопкой Undo, контрольные точки, уровни и инструменты. Кнопка Emergency Stop отказывает всем вызовам
 агентов (`AGENT_STOPPED`) до нажатия Start, даже после перезапуска редактора; уже работающий код она не останавливает.
 
-Интерфейс (категория `UI`, только Edit Mode; подробности и примеры — [docs/ui.md](docs/ui.md)):
+Интерфейс (категория `UI`; всё, кроме `check_font_glyphs`, только в Edit Mode; подробности и примеры — [docs/ui.md](docs/ui.md)):
 
 - uGUI с TextMeshPro: `build_ui`, `set_rect_transform`, `add_ui_listener` (`SceneWrite`), `get_ui_layout` (`ReadOnly`),
   `import_tmp_resources` (`AssetWrite`);
 - UI Toolkit: `write_ui_document`, `create_panel_settings` (`AssetWrite`), `add_ui_document` (`SceneWrite`);
-- снимок и проверка: `capture_ui`, `validate_ui` (`ReadOnly`).
+- снимок и проверка: `capture_ui`, `validate_ui` (`ReadOnly`);
+- буквы, которых нет в шрифте TextMeshPro: `check_font_glyphs` (`ReadOnly`, в любом режиме).
 
 Пример: `build_ui` с деревом меню, `capture_ui` в 1920x1080 и 1080x2400, `validate_ui`, `add_ui_listener` для кнопок.
 
@@ -215,7 +242,7 @@ Claude Code во всех папках. Тогда сессия вне прое�
 `path` работает как «Сохранить как»: прежний файл сцены остаётся, файл по новому пути заменяется.
 
 Проект: тесты, профайлер, настройки, пакеты, сборка, редактор (план `20261217-05-project-ops`). Уровень доступа — в скобках; уровни `ProjectSettingsWrite`,
-`PackageManagement`, `BuildExecution` и `Administrative` выключены по умолчанию, включите нужный в Preferences > AI Bridge.
+`PackageManagement`, `BuildExecution` и `Administrative` выключены по умолчанию, включите нужный в Preferences > Playwarden.
 
 - тесты (категория `Test`): `list_tests` (`ReadOnly`), `run_tests` (`SceneWrite`; ждёт конца прогона, отказывает при несохранённых сценах `SCENE_DIRTY`);
 - профайлер (категория `Performance`, `ReadOnly`, не входят в `execute_batch`): `get_performance_summary` (кадры, память, GC), `get_profiler_hotspots` (самый тяжёлый код). Числа — редактора,
@@ -238,6 +265,9 @@ Claude Code во всех папках. Тогда сессия вне прое�
 `copy_asset`, `move_asset`, `delete_assets`, `set_asset_properties`, `set_import_settings`. Файлы возвращает `undo_operation`,
 с прежними guid. `delete_assets` отказывает с `ASSET_IN_USE` и списком мест, пока нет `force`.
 
+Спрайты (`AssetWrite`, только Edit Mode; подробности — [docs/tilemap.md](docs/tilemap.md), раздел «Листы спрайтов и Sprite Atlas»): `slice_sprite_sheet` режет картинку по сетке или по прозрачности,
+спрайты с прежними именами сохраняют ссылки; `create_sprite_atlas` собирает `.spriteatlasv2` (нужен упаковщик Sprite Atlas V2).
+
 Префабы: `create_prefab`, `create_prefab_variant`, `apply_prefab_overrides` (`AssetWrite`); `instantiate_prefab`
 (`SceneWrite`); `revert_prefab_overrides`, `unpack_prefab` (`SceneWrite`, Edit Mode); `get_prefab_overrides` (`ReadOnly`).
 Объекты и компоненты внутри префаба меняют те же инструменты, что и в сцене: ссылка `Assets/E.prefab#/E/Weapon`.
@@ -246,6 +276,7 @@ Claude Code во всех папках. Тогда сессия вне прое�
 Анимация (категория `Animation`, подробности и примеры — [docs/animation.md](docs/animation.md)):
 `create_animation_clip`, `update_animation_clip`, `apply_animator_controller` (`AssetWrite`, Edit Mode); `set_animator` (`SceneWrite`, Edit Mode);
 `get_animation_clip`, `get_animator_controller` (`ReadOnly`); `validate_animation`, `preview_animation` (`ReadOnly`, Edit Mode; нужна графика).
+`create_directional_animations` (`AssetWrite`, Edit Mode) делает клипы спрайтов на 4 или 8 направлений и контроллер с blend tree за один вызов.
 Контроллер описывается целиком одним вызовом и применяется как разница. Клипы моделей (`.fbx`) читаются, но не меняются (`CLIP_READ_ONLY`): `source` у `create_animation_clip` делает изменяемую копию.
 Пример: `create_animation_clip`, `apply_animator_controller`, `set_animator`, `validate_animation`, затем `preview_animation`.
 
@@ -277,8 +308,9 @@ Claude Code во всех папках. Тогда сессия вне прое�
 Пример: `create_material` с `surface`, `assign_material`, `add_collider`, `set_rigidbody`, `simulate_physics`, `bake_navmesh`, `find_nav_path`.
 
 Плитки для 2D-уровней (категория `Tilemap`; подробности — [docs/tilemap.md](docs/tilemap.md)):
-`create_tilemap`, `paint_tiles` (`SceneWrite`), `create_tiles` (`AssetWrite`), `get_tilemap` (`ReadOnly`, карта символами),
-`create_rule_tile` (`AssetWrite`, только с пакетом `com.unity.2d.tilemap.extras`).
+`create_tilemap` (сетка прямоугольная или изометрическая, с высотой), `paint_tiles` (`SceneWrite`), `create_tiles` (`AssetWrite`), `get_tilemap` (`ReadOnly`, карта символами),
+`find_tile_path` (`ReadOnly`, путь по клеткам), `create_rule_tile` (`AssetWrite`, только с пакетом `com.unity.2d.tilemap.extras`).
+Порядок отрисовки 2D читает `get_draw_order` (категория `Rendering`, `ReadOnly`); Sorting Layers добавляет `set_settings` (`addSortingLayers`).
 Пример: `create_tiles`, `create_tilemap` с `collider: composite`, `paint_tiles` (рамка и заливка), `get_tilemap`.
 
 Звук и частицы (подробности — [docs/rendering.md](docs/rendering.md), проверка звука в игре — [docs/playtest.md](docs/playtest.md)):
@@ -297,42 +329,50 @@ Claude Code во всех папках. Тогда сессия вне прое�
 
 ## Файлы и журналы
 
-- `%LOCALAPPDATA%/UnityAiBridge/instances` — файл на каждый запущенный редактор (порт, токен). Сервер читает их.
+- `%LOCALAPPDATA%/Playwarden/instances` — файл на каждый запущенный редактор (порт, токен). Сервер читает их.
   Файл с токеном даёт доступ к редактору: не публикуйте его.
-- `%LOCALAPPDATA%/UnityAiBridge/logs` — журналы сервера, хранятся около 20 последних. Сервер пишет и в stderr, stdout занят протоколом.
-- `%LOCALAPPDATA%/UnityAiBridge/manifests` — последний список инструментов по проектам.
-- `<проект>/Library/UnityAiBridge/journal.jsonl` — журнал команд (ротация при 5 МБ, хранится один прошлый файл).
-- `<проект>/Library/UnityAiBridge/Recordings/<name>` — записи ввода (`replay_input`): в сборку игры и в контроль версий не попадают.
+- `%LOCALAPPDATA%/Playwarden/logs` — журналы сервера, хранятся около 20 последних. Сервер пишет и в stderr, stdout занят протоколом.
+- `%LOCALAPPDATA%/Playwarden/manifests` — последний список инструментов по проектам.
+- `<проект>/Library/Playwarden/journal.jsonl` — журнал команд (ротация при 5 МБ, хранится один прошлый файл). В нём аргументы и ответы команд, в том числе тексты сохранений и значения
+  `PlayerPrefs` из `get_save_data` и `set_save_data`: не публикуйте.
+- `<проект>/Library/Playwarden/Recordings/<name>` — записи ввода (`replay_input`): в сборку игры и в контроль версий не попадают.
   В них всё, что набрано в игре, в том числе пароли в её полях: не публикуйте. Сами не удаляются (до 64 МБ каждая), удаляет `delete_input_recording`.
-- `<проект>/Library/UnityAiBridge/backups/<requestId>` — копии файлов для отмены. Здесь же файлы `*.replaced`:
+- `<проект>/Library/Playwarden/SaveSnapshots/<id>` — снимки сохранений: копии файлов и значения `PlayerPrefs`. В них могут быть личные данные и токены: не публикуйте.
+  Сами не удаляются, удаляет `delete_save_snapshot`; вместе с `Library` пропадут и они.
+- `<проект>/Library/Playwarden/backups/<requestId>` — копии файлов для отмены. Здесь же файлы `*.replaced`:
   чужие версии, которые заменила отмена. Всё это удаляется, когда журнал забывает команду.
 
-Сбои моста в консоли Unity начинаются с `[AI Bridge]`.
+Сбои моста в консоли Unity начинаются с `[Playwarden]`.
 
 ## Сборка и тесты
 
 ```powershell
-dotnet build UnityAiBridge.sln
-dotnet test UnityAiBridge.sln
-dotnet format UnityAiBridge.sln --verify-no-changes
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/test-unity.ps1 -Platform EditMode
+dotnet build Playwarden.sln
+dotnet test Playwarden.sln
+dotnet format Playwarden.sln --verify-no-changes
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/test-unity.ps1 -Platform EditMode -TimeoutMinutes 60
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/test-unity.ps1 -Platform EditMode -Filter ИмяТеста -Windowed
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/test-unity.ps1 -Platform EditMode -Quick
-dotnet test tests/UnityAiBridge.E2E
+dotnet test tests/Playwarden.E2E
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/check-unity-compile.ps1
 ```
 
+- `check-unity-compile.ps1` компилирует сборки пакета компилятором Unity без запуска редактора (около 25 с; `-Assembly <имя>` — одну сборку и те,
+  что от неё зависят). Параметры он берёт из последней компиляции Unity в `unity/TestProject/Library`, поэтому новую сборку или новый пакет не видит.
+  Тесты он не заменяет.
 - `test-unity.ps1` берёт Unity из `UNITY_EDITOR_PATH` или из Unity Hub по версии проекта. Коды возврата: 0 — упавших
   нет, 1 — есть упавшие или без результата (inconclusive), 2 — тесты не запустились (в том числе ни одного теста).
   Пропущенные тесты скрипт выводит с причинами, код они не меняют. Логи и XML — в `artifacts/`; копии после неудачного прогона
   (и E2E) — в `artifacts/failed/`, хранится 10 последних. Не публикуйте их: в журнале может быть токен Unity Hub.
 - `-Quick` — без категории `Slow` и тестов `[Explicit]`, с `-Filter` — пересечение; перед завершением работы нужен полный прогон.
+  Полный прогон EditMode идёт 26–30 минут, а по умолчанию скрипт снимает Unity через 30: задавайте `-TimeoutMinutes 60`.
   Класс тестов, который идёт дольше 15 с, пишет `.cs` или запускает компиляцию, помечается `[Category("Slow")]`.
-- `-Desktop <номер>` или переменная `UAB_TEST_DESKTOP` — виртуальный рабочий стол Windows для окон тестовой Unity (параметр важнее,
+- `-Desktop <номер>` или переменная `PWD_TEST_DESKTOP` — виртуальный рабочий стол Windows для окон тестовой Unity (параметр важнее,
   `0` — не переносить; E2E читают переменную). Переменную можно задать для всей машины: окна переносятся только в прогоне
   скрипта и E2E, открытый вручную проект их не трогает.
 - `-Windowed` запускает редактор с окном. Для полного прогона он не нужен: два теста снимков пропускаются, если открыто
   окно Scene или Game.
-- `tests/UnityAiBridge.E2E` не входит в решение. Нужен закрытый `unity/TestProject`. Это 48 тестов, они идут
+- `tests/Playwarden.E2E` не входит в решение. Нужен закрытый `unity/TestProject`. Это 48 тестов, они идут
   около 6 минут. Прогон падает и тогда, когда Unity не закрылась сама. Тесты открывают окно Unity и могут ненадолго
   увести фокус на рабочий стол. Не щёлкайте по окну Unity, пока они идут: иначе упадёт проверка ответа без фокуса. Картинки — `artifacts/e2e-*.png`.
 - PlayMode-тестов нет: игру проверяют сквозные тесты, в том числе без перезагрузки домена.
@@ -341,3 +381,10 @@ dotnet test tests/UnityAiBridge.E2E
 Документация: [docs/architecture.md](docs/architecture.md), [docs/protocol.md](docs/protocol.md), [docs/undo-and-checkpoints.md](docs/undo-and-checkpoints.md),
 [docs/custom-tools.md](docs/custom-tools.md), [docs/rendering.md](docs/rendering.md), [docs/tilemap.md](docs/tilemap.md), [docs/data-tables.md](docs/data-tables.md), [docs/adr/0001-transport-and-topology.md](docs/adr/0001-transport-and-topology.md).
 Для разработчиков и агентов: [CLAUDE.md](CLAUDE.md).
+
+## Лицензия
+
+[MIT](LICENSE).
+
+Playwarden is not sponsored by or affiliated with Unity Technologies or its affiliates. Unity is a trademark or registered trademark of
+Unity Technologies or its affiliates in the U.S. and elsewhere.

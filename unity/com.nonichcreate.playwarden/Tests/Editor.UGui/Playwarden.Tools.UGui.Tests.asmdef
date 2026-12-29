@@ -1,0 +1,46 @@
+{
+  "name": "Playwarden.Tools.UGui.Tests",
+  "rootNamespace": "Playwarden.Tools.UGui.Tests",
+  "references": [
+    "UnityEngine.TestRunner",
+    "UnityEditor.TestRunner",
+    "Playwarden.Protocol",
+    "Playwarden.Sdk",
+    "Playwarden.Editor",
+    "Playwarden.Tools",
+    "Playwarden.Tools.UGui",
+    "Playwarden.Editor.Tests",
+    "Playwarden.TestComponents",
+    "UnityEngine.UI",
+    "Unity.TextMeshPro",
+    "Unity.InputSystem"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "Newtonsoft.Json.dll",
+    "nunit.framework.dll"
+  ],
+  "autoReferenced": false,
+  "defineConstraints": [
+    "UNITY_INCLUDE_TESTS",
+    "PWD_UGUI"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.unity.ugui",
+      "expression": "1.0.0",
+      "define": "PWD_UGUI"
+    },
+    {
+      "name": "com.unity.inputsystem",
+      "expression": "1.11.0",
+      "define": "PWD_INPUT_SYSTEM"
+    }
+  ],
+  "noEngineReferences": false
+}

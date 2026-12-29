@@ -7,8 +7,8 @@ flowchart LR
     user([Разработчик])
     claude[Claude Code<br/>MCP-клиент]
     server[MCP-сервер<br/>.NET 10, stdio]
-    editor[Редактор Unity<br/>пакет com.unityaibridge]
-    files[(Файлы экземпляров<br/>%LOCALAPPDATA%/UnityAiBridge)]
+    editor[Редактор Unity<br/>пакет com.nonichcreate.playwarden]
+    files[(Файлы экземпляров<br/>%LOCALAPPDATA%/Playwarden)]
     user --> claude
     user --> editor
     claude -- "MCP, stdin/stdout" --> server
@@ -24,13 +24,13 @@ Claude Code запускает сервер как дочерний процес
 
 ```mermaid
 flowchart TB
-    subgraph srv[Сервер: src/UnityAiBridge.Server]
+    subgraph srv[Сервер: src/Playwarden.Server]
         mcp[ToolCatalog и UnityTool<br/>инструменты MCP]
         conn[EditorConnection<br/>ping, переподключение, query]
         loc[InstanceLocator<br/>выбор редактора]
         pend[PendingCalls<br/>команды в пути]
     end
-    subgraph pkg[Пакет: unity/com.unityaibridge]
+    subgraph pkg[Пакет: unity/com.nonichcreate.playwarden]
         proto[Protocol<br/>сообщения, FrameCodec]
         sdk[Sdk<br/>BridgeTool, ToolContext]
         subgraph ed[Editor]
@@ -67,7 +67,9 @@ flowchart TB
   `Tools.Tilemap` (2D Tilemap Extras, `create_rule_tile`; тесты — `Tests/Editor.Tilemap`). Без пакета инструмента нет в списке.
   Таблица границ — в [CLAUDE.md](../CLAUDE.md).
 - Список инструментов строит `ToolRegistry` через `TypeCache` в первом `EditorApplication.update` после загрузки домена.
-  Редактор присылает его в `toolList`, сервер строит из него инструменты MCP.
+  Редактор присылает его в `toolList`, сервер строит из него инструменты MCP: по умолчанию все, а если выбраны группы — только их (`ToolCatalog`, `GroupTools`).
+- Команды игры (`list_game_commands`, `run_game_command`) находит `GameCommands`: методы с атрибутом, класс которого называется `AgentCommandAttribute`, в любом
+  пространстве имён. Имя, а не тип из пакета: пакет редакторский, и игра не может на него сослаться. Вызываются только методы сборок игрока.
 
 ## Жизнь команды
 
@@ -144,7 +146,7 @@ sequenceDiagram
 
 ## Выбор редактора
 
-`InstanceLocator` читает `%LOCALAPPDATA%/UnityAiBridge/instances/<instanceId>.json` и пропускает мёртвые `pid`.
+`InstanceLocator` читает `%LOCALAPPDATA%/Playwarden/instances/<instanceId>.json` и пропускает мёртвые `pid`.
 `instanceId` — первые 12 hex-символов SHA-256 от нормализованного пути проекта. `InstanceLocator.Choose` решает по порядку:
 
 1. Редактор уже используется или выбран — остаётся он. Если он закрыт, команды получают отказ: другой сам его не заменит.
@@ -159,17 +161,19 @@ sequenceDiagram
 
 | Где | Что |
 |---|---|
-| `%LOCALAPPDATA%/UnityAiBridge/instances` | Файл редактора: `instanceId, projectPath, unityVersion, pid, port, token, state` |
-| `%LOCALAPPDATA%/UnityAiBridge/manifests` | Последний список инструментов проекта; клиент видит его без запущенной Unity |
-| `%LOCALAPPDATA%/UnityAiBridge/logs` | Журнал сервера |
-| `<проект>/Library/UnityAiBridge/journal.jsonl` | Журнал команд без содержимого `images`; ротация при 5 МБ, один прошлый файл. Поля `access` (уровень инструмента) и `sequence` (порядок запуска) нужны для отмены, `undoableFrom` — граница, старше которой отменять уже нельзя |
-| `<проект>/Library/UnityAiBridge/backups/<requestId>` | Копии файлов и их список `manifest.json`. Поля `after` и `afterMeta` — вид файла и его `.meta` после команды: SHA-256, `absent` или `folder`. Файлы `*.replaced` — чужие версии, которые заменила отмена. Удаляются вместе с записью команды |
-| `<проект>/Library/UnityAiBridge/checkpoints/<id>.json` | Контрольная точка: имя, версия Unity, открытые сцены, полный список файлов с хешем, размером и временем. Хранятся 20, среди них всегда первая точка нынешнего запуска редактора |
-| `<проект>/Library/UnityAiBridge/checkpoints/blobs/<hash>` | Содержимое файлов, каждое один раз, имя — SHA-256. Удаляется, когда на него не ссылается ни одна точка |
-| `<проект>/Library/UnityAiBridge/checkpoints/restore.json` | Начатое восстановление: точка, автоматическая точка, фаза `changing` или `importing`. После успеха удаляется |
-| `<проект>/Library/UnityAiBridge/Recordings/<name>/` | Запись ввода: `meta.json` (`kind` `events` или `steps`, `state` `recording`/`done`/`truncated`, `stopReason`, `scene`, `screen`, `seconds`, `created`, `unityVersion`, `devices`, у `events` — `firstEventAt` и `resets`) и `events.inputtrace` или `steps.json`. Запись в состоянии `recording` при загрузке скриптов становится `truncated`. Сами не удаляются |
-| `EditorPrefs`, `UnityAiBridge.<instanceId>.access` | Уровни доступа, выключенные категории и инструменты |
-| `SessionState` | `editorSessionId`, ожидающие завершения (`UnityAiBridge.completions`) |
+| `%LOCALAPPDATA%/Playwarden/instances` | Файл редактора: `instanceId, projectPath, unityVersion, pid, port, token, state` |
+| `%LOCALAPPDATA%/Playwarden/manifests` | Последний список инструментов проекта; клиент видит его без запущенной Unity |
+| `%LOCALAPPDATA%/Playwarden/logs` | Журнал сервера |
+| `<проект>/Library/Playwarden/journal.jsonl` | Журнал команд без содержимого `images`; ротация при 5 МБ, один прошлый файл. Поля `access` (уровень инструмента) и `sequence` (порядок запуска) нужны для отмены, `undoableFrom` — граница, старше которой отменять уже нельзя |
+| `<проект>/Library/Playwarden/backups/<requestId>` | Копии файлов и их список `manifest.json`. Поля `after` и `afterMeta` — вид файла и его `.meta` после команды: SHA-256, `absent` или `folder`. Файлы `*.replaced` — чужие версии, которые заменила отмена. Удаляются вместе с записью команды |
+| `<проект>/Library/Playwarden/checkpoints/<id>.json` | Контрольная точка: имя, версия Unity, открытые сцены, полный список файлов с хешем, размером и временем. Хранятся 20, среди них всегда первая точка нынешнего запуска редактора |
+| `<проект>/Library/Playwarden/checkpoints/blobs/<hash>` | Содержимое файлов, каждое один раз, имя — SHA-256. Удаляется, когда на него не ссылается ни одна точка |
+| `<проект>/Library/Playwarden/checkpoints/restore.json` | Начатое восстановление: точка, автоматическая точка, фаза `changing` или `importing`. После успеха удаляется |
+| `<проект>/Library/Playwarden/Recordings/<name>/` | Запись ввода: `meta.json` (`kind` `events` или `steps`, `state` `recording`/`done`/`truncated`, `stopReason`, `scene`, `screen`, `seconds`, `created`, `unityVersion`, `devices`, у `events` — `firstEventAt` и `resets`) и `events.inputtrace` или `steps.json`. Запись в состоянии `recording` при загрузке скриптов становится `truncated`. Сами не удаляются |
+| `<проект>/Library/Playwarden/SaveSnapshots/<id>/` | Снимок сохранений игры: `files/`, `files.json` (пути, размеры, SHA-256), `prefs.json` (ключи с типами), `snapshot.json`. До 20, сами не удаляются |
+| `<persistentDataPath>.pwd-new`, `.pwd-old`, `.pwd-done-*` | Папки рядом с сохранениями на время `restore_saves`; `.pwd-old` — прежние сохранения, их не удалять |
+| `EditorPrefs`, `Playwarden.<instanceId>.access` | Уровни доступа, выключенные категории и инструменты |
+| `SessionState` | `editorSessionId`, ожидающие завершения (`Playwarden.completions`), снимки сохранений сеанса (`Playwarden.saveSnapshots`, `Playwarden.editedSaves`) |
 
 ## Отмена операций
 
@@ -207,7 +211,7 @@ sequenceDiagram
 Операция, которая что-то меняет при каждом опросе, и команды из очереди чередуются: после опроса с изменениями первой начинается ждущая изменяющая команда,
 после команды — опрос. Промежуток между опросами считается от конца прошлого опроса этой операции.
 
-Что делают `execute_csharp`, пункты меню и другие команды уровня `Administrative`, видно не полностью, а у прерванной команды неизвестно. Такие записи
+Что делают `execute_csharp`, пункты меню, другие команды уровня `Administrative` и команды игры (`run_game_command`), видно не полностью, а у прерванной команды неизвестно. Такие записи
 помечены `mayHaveChangedMore`, и отбор «только с изменениями» их не скрывает.
 
 Результат лежит в строке журнала команды: `summary`, `changedObjects` (`target`, `change`, `details`, `count`), `changedFiles`
@@ -313,7 +317,7 @@ Roslyn увеличивает сервер одним файлом пример�
 Если восстановление остановили, пока Unity импортирует (Cancel, Emergency Stop), файлы остаются восстановленными. Прежние сцены открываются,
 если скрипты уже загружены; иначе окно называет точку и сцены, которые нужно открыть.
 
-Версия самого моста не меняется: в `Packages/manifest.json` и `packages-lock.json` точки подставляется нынешняя запись `com.unityaibridge`
+Версия самого моста не меняется: в `Packages/manifest.json` и `packages-lock.json` точки подставляется нынешняя запись `com.nonichcreate.playwarden`
 (`BridgePackage`), остальное берётся из точки. Нечитаемый файл — отказ до первого изменения.
 
 Хранятся 20 точек. Сверх этого удаляется самая старая, но не первая точка нынешнего запуска редактора: она сделана до работы агента, и он не
@@ -328,15 +332,16 @@ Roslyn увеличивает сервер одним файлом пример�
 ## Доступ
 
 `AccessPolicy` проверяет уровень (`AccessLevel`), категорию и имя инструмента дважды: до очереди и перед вызовом. Отказ `ACCESS_DENIED` называет
-переключатель в Preferences > AI Bridge (или на вкладке Tools окна Window > Unity AI Bridge: у них общие настройки, `AccessView`). Подробнее — в README.
+переключатель в Preferences > Playwarden (или на вкладке Tools окна Window > Playwarden: у них общие настройки, `AccessView`). Подробнее — в README.
 
 Уровни ограничивают агентов, а не пользователя: кнопки окна (Undo, Restore, Create Checkpoint) работают при выключенных уровнях и во время
 остановки. Для кода это не стена: скрипт проекта (`ScriptWrite`) и `execute_csharp` (`CodeExecution`) работают со всеми правами редактора и могут
-сделать то, что запрещает любой переключатель, и изменить сами переключатели. Окно и Preferences говорят это рядом с уровнем.
+сделать то, что запрещает любой переключатель, и изменить сами переключатели. С теми же правами работает и метод игры, который вызвал `run_game_command`, но
+какие методы доступны, решает сама игра. Окно и Preferences говорят это рядом с уровнем.
 
 ## Окно плагина и аварийная остановка
 
-Окно `Window > Unity AI Bridge` (`Editor/UI`, UI Toolkit) — четыре вкладки: State (соединение, адрес, экземпляр, агенты, текущая команда,
+Окно `Window > Playwarden` (`Editor/UI`, UI Toolkit) — четыре вкладки: State (соединение, адрес, экземпляр, агенты, текущая команда,
 очередь, последние отказы и ошибки), History (операции с изменениями и кнопка Undo, список строится теми же `HistoryTools`, что отдают `get_operation_history`, а Undo делает тот же код, что `undo_operation`, но без проверки уровней; у команды `execute_csharp` виден текст кода, каким его прислал агент),
 Checkpoints (список точек, Create Checkpoint, Restore после вопроса) и Tools (поиск, переключатели уровней, категорий и инструментов). Кнопки: Start, Connect, Disconnect, Reconnect,
 Cancel Current, Cancel All, Emergency Stop, Clear Logs, Refresh Tools. Окно читает один снимок `BridgeHost.Snapshot()`.

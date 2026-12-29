@@ -1,0 +1,38 @@
+{
+  "name": "Playwarden.Tools.Tilemap.Tests",
+  "rootNamespace": "Playwarden.Tools.RuleTiles.Tests",
+  "references": [
+    "UnityEngine.TestRunner",
+    "UnityEditor.TestRunner",
+    "Playwarden.Protocol",
+    "Playwarden.Sdk",
+    "Playwarden.Editor",
+    "Playwarden.Tools",
+    "Playwarden.Tools.Tilemap",
+    "Playwarden.Editor.Tests",
+    "Unity.2D.Tilemap.Extras"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "Newtonsoft.Json.dll",
+    "nunit.framework.dll"
+  ],
+  "autoReferenced": false,
+  "defineConstraints": [
+    "UNITY_INCLUDE_TESTS",
+    "PWD_TILEMAP_EXTRAS"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.unity.2d.tilemap.extras",
+      "expression": "6.0.0",
+      "define": "PWD_TILEMAP_EXTRAS"
+    }
+  ],
+  "noEngineReferences": false
+}

@@ -1,0 +1,32 @@
+{
+  "name": "Playwarden.Tools.TestRunner",
+  "rootNamespace": "Playwarden.Tools.TestRunner",
+  "references": [
+    "UnityEngine.TestRunner",
+    "UnityEditor.TestRunner",
+    "Playwarden.Sdk",
+    "Playwarden.Tools"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "Newtonsoft.Json.dll",
+    "nunit.framework.dll"
+  ],
+  "autoReferenced": false,
+  "defineConstraints": [
+    "PWD_TEST_FRAMEWORK"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.unity.test-framework",
+      "expression": "1.6.0",
+      "define": "PWD_TEST_FRAMEWORK"
+    }
+  ],
+  "noEngineReferences": false
+}

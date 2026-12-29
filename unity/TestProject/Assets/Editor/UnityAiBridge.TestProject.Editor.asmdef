@@ -1,9 +1,0 @@
-{
-  "name": "UnityAiBridge.TestProject.Editor",
-  "rootNamespace": "",
-  "references": [],
-  "includePlatforms": [
-    "Editor"
-  ],
-  "autoReferenced": false
-}
