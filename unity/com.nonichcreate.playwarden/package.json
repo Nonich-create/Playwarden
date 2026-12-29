@@ -5,6 +5,11 @@
   "description": "AI agent bridge for Unity: lets AI agents read and change a project through the editor. Not affiliated with Unity Technologies.",
   "unity": "6000.3",
   "license": "MIT",
+  "keywords": ["mcp", "model-context-protocol", "ai", "agent", "claude", "editor", "automation", "playtest"],
+  "documentationUrl": "https://github.com/Nonich-create/Playwarden#readme",
+  "changelogUrl": "https://github.com/Nonich-create/Playwarden/blob/main/CHANGELOG.md",
+  "licensesUrl": "https://github.com/Nonich-create/Playwarden/blob/main/LICENSE",
+  "repository": { "type": "git", "url": "https://github.com/Nonich-create/Playwarden.git" },
   "dependencies": {
     "com.unity.modules.ai": "1.0.0",
     "com.unity.modules.animation": "1.0.0",

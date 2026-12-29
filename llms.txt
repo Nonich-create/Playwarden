@@ -1,0 +1,26 @@
+# Playwarden
+
+> An open-source (MIT) MCP server and Unity editor package that lets Claude Code read, change and playtest a Unity project through the running editor, with a history of changes, undo and access levels. Experimental, version 0.1.0. Tested only on Windows with Unity 6000.3.10f1. Not affiliated with Unity Technologies.
+
+Requirements: Unity 6000.3 or newer, .NET SDK 10, Claude Code. There is no prebuilt download yet: the server is built from source.
+The tool descriptions, the skill and the README are in English. The detailed documentation is in Russian.
+
+## Start here
+
+- [README](https://github.com/Nonich-create/Playwarden/blob/main/README.md): what it does, when to use it, installation for people and for agents, safety, limitations
+- [Skill for agents](https://github.com/Nonich-create/Playwarden/blob/main/skills/playwarden/SKILL.md): how to work with the tools
+- [Tool catalog](https://github.com/Nonich-create/Playwarden/blob/main/skills/playwarden/references/tools.md): every tool with access level, mode and parameters
+- [Error codes](https://github.com/Nonich-create/Playwarden/blob/main/skills/playwarden/references/errors.md): what each error means and what to do
+
+## Documentation (Russian)
+
+- [Custom tools](https://github.com/Nonich-create/Playwarden/blob/main/docs/custom-tools.md): writing your own tools with the SDK
+- [Playtesting](https://github.com/Nonich-create/Playwarden/blob/main/docs/playtest.md): Play Mode, input, recording, game commands, saves
+- [Undo and checkpoints](https://github.com/Nonich-create/Playwarden/blob/main/docs/undo-and-checkpoints.md): what can be taken back and what cannot
+- [Architecture](https://github.com/Nonich-create/Playwarden/blob/main/docs/architecture.md): how the server and the package work together
+
+## Optional
+
+- [Security policy](https://github.com/Nonich-create/Playwarden/blob/main/SECURITY.md)
+- [Contributing](https://github.com/Nonich-create/Playwarden/blob/main/CONTRIBUTING.md)
+- [Changelog (Russian)](https://github.com/Nonich-create/Playwarden/blob/main/CHANGELOG.md)

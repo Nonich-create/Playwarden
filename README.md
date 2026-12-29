@@ -2,7 +2,7 @@
 
 English | [Русский](README.ru.md)
 
-**An AI agent bridge for Unity.** Playwarden lets Claude Code read, change and playtest a Unity project through the running editor,
+**An AI agent bridge for Unity: an open-source MCP server and editor package.** Playwarden lets Claude Code read, change and playtest a Unity project through the running editor,
 with a history of every change, undo, and access levels that you control.
 
 > **Experimental, version 0.1.0.** Tested only on Windows with Unity 6000.3.10f1. It changes a live project: keep the project under version control.
@@ -20,6 +20,23 @@ with a history of every change, undo, and access levels that you control.
   [sample](unity/com.nonichcreate.playwarden/Samples~/CustomTool).
 
 It has three parts: an MCP server (.NET 10) that Claude Code starts, a Unity package that runs the commands in the editor, and an SDK for custom tools.
+
+## When to use it
+
+Playwarden fits when you want Claude Code to:
+
+- build or change scenes, prefabs, UI, animation, terrain or 2D tile levels in an open Unity editor;
+- play the game itself to check a change: input, waiting for conditions, screenshots, recorded input;
+- work with a history of its changes, undo and access levels.
+
+Choose something else when:
+
+- you use Unity older than 6000.3, or need macOS or Linux today: Playwarden has not been tested there;
+- you need a tool with official support, or control of a built player. Unity's own free [Unity CLI](https://docs.unity.com/en-us/unity-cli/use-unity-cli)
+  works with Unity 6.0 and newer, also has an MCP mode, and can drive a development build. Its approach differs: it runs C# in the editor through `eval` and
+  commands that you add, and its [security guide](https://docs.unity.com/en-us/unity-cli/unity-cli-security) advises to rely on version control for going back.
+  Playwarden offers ready-made tools with checked parameters, and keeps running C# off by default. (Compared by documentation on 2026-12-29.)
+- you want to generate art or sound: Playwarden arranges and configures assets, it does not generate them.
 
 ## Requirements
 
@@ -54,6 +71,31 @@ It has three parts: an MCP server (.NET 10) that Claude Code starts, a Unity pac
 
 All tool schemas together take about 200 KB of the agent's context. To show only some groups, add for example
 `--tool-groups Scene,Components,Asset,Prefab,Editor` after the path of the server.
+
+## Install with an AI agent
+
+You can give this to your agent: *"Install Playwarden from https://github.com/Nonich-create/Playwarden in my Unity project. Follow the section 'Install with an AI agent'."*
+
+Steps for the agent:
+
+1. **Check the requirements.** `ProjectSettings/ProjectVersion.txt` of the project names Unity 6000.3 or newer; `dotnet --version` prints 10.0.201 or a newer 10.0 version.
+   If something is missing, tell the user; do not install it without their consent.
+2. **Tell the user what will change, and get their consent:** a new package in `Packages/manifest.json`, and a new MCP server in their Claude Code settings.
+   The bridge changes a live project, so check that the project is under version control or has a copy.
+3. **Clone and build** in a folder outside of the Unity project, as in step 1 of the quick start. The folder has to stay: the project refers to it.
+4. **Add the package** to `dependencies` in `Packages/manifest.json`, with the absolute path and forward slashes:
+
+   ```json
+   "com.nonichcreate.playwarden": "file:C:/path/to/Playwarden/unity/com.nonichcreate.playwarden"
+   ```
+
+5. **Register the server** from the folder of the Unity project: `claude mcp add unity -- "C:\path\to\Playwarden\dist\Playwarden.Server.exe"`.
+   If a server named `unity` exists already, ask the user before replacing it.
+6. **Copy the skill** `skills/playwarden` to `.claude/skills/` of the project.
+7. **Ask the user** to open the project in Unity, let it compile, and start a new Claude Code session in the project folder. The tools appear only in a new session.
+8. **Check:** call `get_editor_status`. It answers even when Unity is closed and says what is wrong. Then `get_project_info` must name the right project.
+
+Do not turn on access levels for the user: they do it in Preferences > Playwarden.
 
 ## Safety: read this first
 
