@@ -71,11 +71,12 @@ internal sealed class PendingCalls
         }
     }
 
+    /// <summary>Commands that the editor has and whose outcome is not known. One that has ended stays in the list until its caller wakes up.</summary>
     public IReadOnlyList<PendingCall> GetSent()
     {
         lock (_gate)
         {
-            return _calls.Values.Where(c => c.SentOn != null).ToList();
+            return _calls.Values.Where(c => c.SentOn != null && !c.Result.IsCompleted).ToList();
         }
     }
 

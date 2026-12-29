@@ -1,0 +1,51 @@
+name: Bug report
+description: Something does not work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you asked for, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: input
+    id: tool
+    attributes:
+      label: Tool and error code
+      placeholder: create_prefab, TOOL_FAILED
+  - type: input
+    id: version
+    attributes:
+      label: Playwarden version or commit
+    validations:
+      required: true
+  - type: input
+    id: unity
+    attributes:
+      label: Unity version
+      placeholder: 6000.3.10f1
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Windows, macOS, Linux]
+    validations:
+      required: true
+  - type: dropdown
+    id: pipeline
+    attributes:
+      label: Render pipeline
+      options: [Built-in, URP, HDRP, Not relevant]
+  - type: textarea
+    id: logs
+    attributes:
+      label: Messages from the Unity console
+      description: Lines that start with [Playwarden]. Remove tokens and private data first.
+      render: text

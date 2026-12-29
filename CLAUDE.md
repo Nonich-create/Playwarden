@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Playwarden: MCP-сервер (.NET 10) + пакет Unity + SDK инструментов. Пользовательское описание — в [README.md](README.md),
+Playwarden: MCP-сервер (.NET 10) + пакет Unity + SDK инструментов. Пользовательское описание — в [README.md](README.md) (английское, краткое) и [README.ru.md](README.ru.md) (полное, править вместе),
 устройство — в [docs/architecture.md](docs/architecture.md). Документы и общение — по-русски, код, комментарии и тексты логов — по-английски.
 
 ## Структура

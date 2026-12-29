@@ -182,14 +182,15 @@ internal sealed partial class EditorConnection : IAsyncDisposable
             _problem = null;
             _cancelLater.Clear();
             SetState(EditorState.Connecting);
-        }
 
-        foreach (var call in left)
-        {
-            call.Fail(
-                ErrorCodes.OutcomeUnknown,
-                $"Another editor was selected before '{call.Tool}' has answered.",
-                $"Select the first editor again and ask for the result with get_operation, request {call.RequestId}.");
+            // Under the lock: the link to the selected editor must not find them unfinished and ask it about them.
+            foreach (var call in left)
+            {
+                call.Fail(
+                    ErrorCodes.OutcomeUnknown,
+                    $"Another editor was selected before '{call.Tool}' has answered.",
+                    $"Select the first editor again and ask for the result with get_operation, request {call.RequestId}.");
+            }
         }
 
         old?.Dispose();
