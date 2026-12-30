@@ -464,18 +464,22 @@ namespace Playwarden.Editor.Tests
         }
 
         [Test]
-        public void A_map_in_the_SRPBatch_mode_is_looked_at_tile_by_tile()
+        public void A_map_in_the_SRPBatch_mode_is_one_item_in_the_middle_of_its_bounds()
         {
-            var map = Map("Ground", "rectangle", "chunk");
+            SetAxis(new Vector3(0, 1, 0));
+            var map = Map("Red", "rectangle", "chunk");
             map.GetComponent<TilemapRenderer>().mode = TilemapRenderer.Mode.SRPBatch;
+            // The bounds are 0..7 high, so the map stands at 3.5, above Green, though its tile in the picture is below it.
             map.SetTile(Vector3Int.zero, ColorTile("Tile", Color.red));
-            map.SetTile(new Vector3Int(3, 0, 0), ColorTile("Tile", Color.red));
+            map.SetTile(new Vector3Int(0, 6, 0), ColorTile("Tile", Color.red));
+            Sprite("Green", Color.green, new Vector3(0, 0.9f, 0));
 
-            var all = Ok(Tool, new { })["items"].Single();
-            var there = Ok(Tool, new { area = Area(0, 0, 0.1f, 0.1f) })["items"].Single();
+            var item = Ok(Tool, new { area = Area(0, 0, 0.1f, 0.1f) })["items"].Single(i => (string)i["path"] == "/Grid/Red");
 
-            Assert.That(all["tileDepths"], Is.Not.Null);
-            Assert.That((int)there["tile"]["x"], Is.Zero);
+            Assert.That(item["tileDepths"], Is.Null);
+            Assert.That(item["tile"], Is.Null);
+            Assert.That((float)item["depth"], Is.EqualTo(3.5f).Within(0.001f));
+            RequireOnTop("Green");
         }
 
         // The tile is drawn two cells above its own, in a Grid that is moved and twice as large.
@@ -491,6 +495,10 @@ namespace Playwarden.Editor.Tests
             var tile = ColorTile("Red", Color.red, 0.5f, 1);
             tile.transform = Matrix4x4.Translate(new Vector3(0, 2, 0));
             map.SetTile(Vector3Int.zero, tile);
+            // The bounds of a map do not know of the transforms of its tiles: a camera that sees only this place would leave the map out.
+            var renderer = map.GetComponent<TilemapRenderer>();
+            renderer.detectChunkCullingBounds = TilemapRenderer.DetectChunkCullingBounds.Manual;
+            renderer.chunkCullingBounds = new Vector3(5, 5, 0);
             Sprite("Green", Color.green, new Vector3(0, y, 0));
 
             var own = Ok(Tool, new { area = Area(-0.1f, -4.1f, 0.1f, -3.9f) });

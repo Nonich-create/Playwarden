@@ -145,7 +145,7 @@ namespace Playwarden.Tools
             [ToolParam("Metres per second at the start: a number, or [min, max].")] JToken? speed = null,
             [ToolParam("Metres across a particle at the start: a number, or [min, max].")] JToken? size = null,
             [ToolParam("1 to 8 colours that a particle goes through over its life, \"#FF8000\", \"#FF800000\" with alpha, or {r, g, b, a} from 0 to 1.")] JToken? colors = null,
-            [ToolParam("Where particles start: cone, sphere, box, circle or edge.")] string? shape = null,
+            [ToolParam("Where particles start: cone, sphere, box, circle or edge. A circle lies flat on the ground; with the 2D renderer it faces the camera.")] string? shape = null,
             [ToolParam("Share of the gravity of the physics, from -100 to 100: 1 falls like an object, below 0 rises.")] float? gravity = null,
             [ToolParam("The most particles alive at once, from 1 to 100000.")] int? maxParticles = null)
         {
@@ -184,6 +184,12 @@ namespace Playwarden.Tools
             values.Size = sizes ?? values.Size;
             values.Colors = gradient ?? values.Colors;
             values.Shape = form ?? values.Shape;
+            if (pipeline.Is2D && values.Shape == EffectShape.Circle)
+            {
+                // Flat on the ground it is a line for the camera of a 2D game.
+                values.Rotation = Vector3.zero;
+            }
+
             values.Gravity = gravity ?? values.Gravity;
             values.MaxParticles = maxParticles ?? values.MaxParticles;
             Require(

@@ -25,13 +25,13 @@ namespace Playwarden.Editor.Tests.History
         [Test]
         public void Entry_that_the_checkpoint_does_not_have_is_added_in_the_order_of_unity()
         {
-            var old = Manifest("\"com.unity.ugui\": \"1.0.0\", \"zzz\": \"3.0.0\"");
+            var old = Manifest("\"com.example.tools\": \"1.0.0\", \"com.unity.ugui\": \"3.0.0\"");
 
             var kept = BridgePackage.Keep(old, Manifest("\"com.nonichcreate.playwarden\": \"file:../../bridge\""));
 
             Assert.That(JObject.Parse(kept)["dependencies"].ToString(Formatting.None),
-                Is.EqualTo("{\"com.unity.ugui\":\"1.0.0\",\"com.nonichcreate.playwarden\":\"file:../../bridge\",\"zzz\":\"3.0.0\"}"));
-            Assert.That(kept, Does.Contain("\n  \"dependencies\": {\n    \"com.unity.ugui\"").And.Not.Contain("\r"));
+                Is.EqualTo("{\"com.example.tools\":\"1.0.0\",\"com.nonichcreate.playwarden\":\"file:../../bridge\",\"com.unity.ugui\":\"3.0.0\"}"));
+            Assert.That(kept, Does.Contain("\n  \"dependencies\": {\n    \"com.example.tools\"").And.Not.Contain("\r"));
         }
 
         [Test]

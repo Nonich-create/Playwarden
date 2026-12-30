@@ -30,6 +30,7 @@ namespace Playwarden.Tools
         private const string UrpTag = "UniversalPipeline";
         private const string HdrpTag = "HDRenderPipeline";
         private const string BuiltInParticleMaterial = "Default-ParticleSystem.mat";
+        private const string UrpParticleMaterial = "Packages/com.unity.render-pipelines.universal/Runtime/Materials/ParticlesUnlit.mat";
 
         // The names of the passes that each pipeline draws, in lower case: Unity changes the case of some of them.
         private static readonly string[] BuiltInPasses = { "", "always", "forwardbase", "deferred", "prepassbase", "vertex", "vertexlm", "vertexlmrgbm" };
@@ -116,7 +117,10 @@ namespace Playwarden.Tools
         /// <exception cref="ToolException">The pipeline has none, or cannot draw it. Nothing was changed.</exception>
         public Material ParticleMaterial()
         {
-            return RequireParticleMaterial(Asset != null ? Asset.defaultParticleMaterial : AssetDatabase.GetBuiltinExtraResource<Material>(BuiltInParticleMaterial));
+            // Renderer2D names its material for sprites, which has no picture of a particle, but draws the one that URP has for its other renderers.
+            var own = Is2D ? AssetDatabase.LoadAssetAtPath<Material>(UrpParticleMaterial) : null;
+            return RequireParticleMaterial(
+                own != null ? own : Asset != null ? Asset.defaultParticleMaterial : AssetDatabase.GetBuiltinExtraResource<Material>(BuiltInParticleMaterial));
         }
 
         /// <summary>The checks of <see cref="ParticleMaterial"/> on the material that the pipeline gave.</summary>

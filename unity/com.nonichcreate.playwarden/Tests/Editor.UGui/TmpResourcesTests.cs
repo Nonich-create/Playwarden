@@ -26,8 +26,7 @@ namespace Playwarden.Tools.UGui.Tests
                 Assert.Ignore("The resources belong to the project.");
             }
 
-            AssetDatabase.DeleteAsset(TmpTestResources.Folder);
-            TmpTestResources.AreOwn = false;
+            TmpTestResources.Delete();
         }
 
         [TestCase("{'type': 'text', 'text': 'A'}")]

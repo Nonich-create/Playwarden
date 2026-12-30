@@ -17,3 +17,6 @@
   Play Mode, хранит чужой `runInBackground: 1`, и E2E после этого падает: вернуть файл из HEAD.
 - Фильтр раннера только по сборке или категории запускает и тесты `[Explicit]`: `EditorTestRunner.CreateFilter` добавляет имя с `!`. `Client.SearchAll` не отдаёт `com.unity.nuget.*`: их находит
   `Client.Search(имя)`.
+- Движок шрифтов (`FontEngine`) держит открытым файл последнего загруженного шрифта, и `AssetDatabase.DeleteAsset` его папки молча отвечает false: сначала `FontEngine.UnloadAllFontFaces()`,
+  ответ проверять (`TmpTestResources.Delete`). Оставшаяся `Assets/TextMesh Pro` пропускала тесты `TmpResourcesTests`.
+- С `-Windowed` в тест попадает настоящая мышь, а ввод с паузы доходит до игры после неё: такие тесты `InputRecorderTests` пропускаются.

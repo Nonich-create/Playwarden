@@ -288,7 +288,8 @@ namespace Playwarden.Tools
             var hash = 5381u;
             for (var i = 0; i < length; i++)
             {
-                hash = unchecked(hash * 33) ^ bytes[i];
+                // The bytes have a sign, as a char of C++ has: this matters for letters outside ASCII.
+                hash = unchecked((hash * 33) ^ (uint)(sbyte)bytes[i]);
             }
 
             return hash;

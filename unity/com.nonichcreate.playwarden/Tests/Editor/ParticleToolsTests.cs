@@ -240,10 +240,13 @@ namespace Playwarden.Editor.Tests
 
         [TestCase("BuiltIn")]
         [TestCase("URP")]
+        [TestCase("URP2D")]
         public void Sparks_are_seen_in_the_pipeline_and_not_magenta(string pipelineName)
         {
             _pipeline = TestPipeline.Use(pipelineName);
-            var expected = _pipeline != null ? _pipeline.Asset.defaultParticleMaterial : BuiltInMaterial();
+            var expected = pipelineName == "URP2D"
+                ? AssetDatabase.LoadAssetAtPath<Material>("Packages/com.unity.render-pipelines.universal/Runtime/Materials/ParticlesUnlit.mat")
+                : _pipeline != null ? _pipeline.Asset.defaultParticleMaterial : BuiltInMaterial();
             Assert.That(expected, Is.Not.Null);
             Assert.That(PipelineInfo.Current().ParticleObjection(expected.shader), Is.Null);
 
@@ -256,6 +259,17 @@ namespace Playwarden.Editor.Tests
             var (lit, magenta) = Look(go);
             Assert.That(magenta, Is.Zero);
             Assert.That(lit, Is.GreaterThan(10), "The sparks are seen.");
+        }
+
+        [TestCase("BuiltIn", -90f)]
+        [TestCase("URP2D", 0f)]
+        public void A_circle_faces_the_camera_only_in_a_2D_project(string pipelineName, float angle)
+        {
+            _pipeline = TestPipeline.Use(pipelineName);
+
+            Ok(new { name = "Ring", rate = 10, shape = "circle" }, out _);
+
+            Assert.That(GameObject.Find("/Ring").GetComponent<ParticleSystem>().shape.rotation.x, Is.EqualTo(angle).Within(0.01f));
         }
 
         [Test]
@@ -501,6 +515,10 @@ namespace Playwarden.Editor.Tests
         public void A_scaled_parent_does_not_grow_an_effect_that_takes_only_its_own_scale(bool sceneCamera)
         {
             Ok(new { name = "Cloud", rate = 40, lifetime = 5, speed = 0, size = 0.3f, colors = new[] { "#FFFFFF" } }, out _);
+            // The same places of the particles each time: how many of them overlap changes the count of bright pixels.
+            var seeded = GameObject.Find("/Cloud").GetComponent<ParticleSystem>();
+            seeded.useAutoRandomSeed = false;
+            seeded.randomSeed = 1;
             var view = sceneCamera ? BlackCamera(new Vector3(0, 0, -10)) : null;
             var alone = BrightOf("/Cloud", view);
 

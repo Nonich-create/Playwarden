@@ -220,7 +220,7 @@ namespace Playwarden.Tools
         // Unity takes this renderer into the order: it draws something, and it is made for 2D or has a transparent material.
         private static bool IsSorted(Renderer renderer)
         {
-            return renderer.enabled && !renderer.forceRenderingOff
+            return renderer.gameObject.activeInHierarchy && renderer.enabled && !renderer.forceRenderingOff
                 && (renderer is SpriteRenderer sprite ? sprite.sprite != null
                     : renderer is TilemapRenderer
                       // By name: these are in modules of Unity that the package does not need.
@@ -297,10 +297,10 @@ namespace Playwarden.Tools
             };
         }
 
-        // Not only Individual: SRPBatch, too, draws tiles together only when they follow each other in the order.
+        // Only Individual: a map in the SRPBatch mode is sorted as a whole, like one of chunks, in the Built-in pipeline and in URP.
         private static bool SortsTiles(TilemapRenderer renderer)
         {
-            return renderer.mode != TilemapRenderer.Mode.Chunk;
+            return renderer.mode == TilemapRenderer.Mode.Individual;
         }
 
         private static DepthRange DepthsOf(Bounds bounds, TransparencySort sort)

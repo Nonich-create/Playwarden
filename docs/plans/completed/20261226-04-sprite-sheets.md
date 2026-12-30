@@ -58,7 +58,7 @@
 - В Play Mode `DirX = -1` и `Action = 1` дают спрайт кадра `W` второго действия
 
 ## Отклонения реализации
-Разделы выше — замысел; как сделано, описано в [docs/tilemap.md](../tilemap.md), раздел «Листы спрайтов и Sprite Atlas», и в [docs/animation.md](../animation.md), раздел «Анимации по направлениям».
+Разделы выше — замысел; как сделано, описано в [docs/tilemap.md](../../tilemap.md), раздел «Листы спрайтов и Sprite Atlas», и в [docs/animation.md](../../animation.md), раздел «Анимации по направлениям».
 - Ответ `slice_sprite_sheet` дополнительно отдаёт `moved[]` (сохранившие имя спрайты, которые теперь показывают другую часть картинки) и `note` (лишние пиксели вне сетки, картинка больше `maxTextureSize`).
 - Использование убираемого спрайта ищется не только через `ReferenceIndex`: id спрайта — в самих файлах, а у несохранённых ассетов, открытого префаба и `ProjectSettings` — и в памяти; двоичный файл считается использующим все убираемые спрайты. Из одноимённых спрайтов старой нарезки id передаёт только первый.
 - Нарезка всегда выключает `npotScale`, сохраняет или создаёт `m_SpriteID` и проверяет результат после импорта (`TOOL_FAILED`). `auto` и `skipEmpty` читают только PNG и JPG; пересекающиеся рамки островов объединяются; не больше 2048 спрайтов.
@@ -114,10 +114,10 @@
 
 **Model:** sonnet/medium — запускает проверки и исправляет то, что они покажут
 
-- [ ] run full test suite: `dotnet test UnityAiBridge.sln` и `tools/test-unity.ps1 -Platform EditMode -Desktop 2` без `-Quick` — ждёт прогона Unity (запускать нельзя)
+- [x] run full test suite: `dotnet test UnityAiBridge.sln` и `tools/test-unity.ps1 -Platform EditMode -Desktop 2` без `-Quick` — 2026-12-30: 3246 тестов, 3232 прошли, 14 пропущено, 0 упало; сервер 274, E2E 48
 - [x] run linter: `dotnet format UnityAiBridge.sln --verify-no-changes`
 - [x] вернуть `unity/TestProject/ProjectSettings` и удалить `Assets/Resources/PerformanceTestRun*`, если прогон их оставил
-- [ ] check every statement in `## Success criteria` holds — ждёт прогона Unity (запускать нельзя)
+- [x] check every statement in `## Success criteria` holds — подтверждено тестами прогона 2026-12-30
 
 ### Task 5: Update documentation
 

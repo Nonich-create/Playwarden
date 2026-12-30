@@ -2,7 +2,7 @@
 
 Читать до правки: `SaveDataTools`, `Tools/Common/Save*.cs`, `SaveDataToolsTests`. Общие ловушки и список остальных областей — в [CLAUDE.md](../../CLAUDE.md).
 
-- `PlayerPrefs` редактора в Windows — `HKCU\Software\Unity\UnityEditor\<companyName>\<productName>`. Имя значения — ключ и `_h<число>`, число — djb2 с xor по байтам ключа в UTF-8.
+- `PlayerPrefs` редактора в Windows — `HKCU\Software\Unity\UnityEditor\<companyName>\<productName>`. Имя значения — ключ и `_h<число>`, число — djb2 с xor по байтам ключа в UTF-8, взятым со знаком (`sbyte`): для ASCII разницы нет.
   Буквы вне ASCII бывают в имени как есть или как байты UTF-8, принятые за кодовую страницу: различает хеш (`RegistryPrefs.KeyOf`).
 - Из реестра берутся только имена; значения и типы — через `PlayerPrefs`. Перед перечислением ключей для снимка нужен `PlayerPrefs.Save()`.
 - `Microsoft.Win32` не используется (проект может компилировать редакторский код без него): P/Invoke `advapi32`.

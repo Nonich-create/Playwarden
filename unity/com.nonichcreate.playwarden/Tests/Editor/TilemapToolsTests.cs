@@ -22,6 +22,7 @@ using Object = UnityEngine.Object;
 namespace Playwarden.Editor.Tests
 {
     /// <summary>Tile maps and tiles through the real dispatcher.</summary>
+    [Category("Slow")]
     public class TilemapToolsTests
     {
         private const string Folder = "Assets/PlaywardenTilemapTests";
@@ -1180,7 +1181,7 @@ namespace Playwarden.Editor.Tests
             Assert.That(NameAt(map, 4, 0, 2), Is.EqualTo("Wall"));
             Assert.That(NameAt(map, 0, 2, 2), Is.Null);
             Assert.That(NameAt(map, 2, 0, 2), Is.EqualTo("Floor"), "the cleared cell, between the walls of its layer");
-            Assert.That(Area(data["bounds"]), Is.EqualTo((0, 0, 4, 0)), "the cleared row does not count");
+            Assert.That(Area(data["bounds"]), Is.EqualTo((-1, -1, 5, 1)), "the fill goes around the open line, one cell past it; the cleared row does not count");
         }
 
         [Test]

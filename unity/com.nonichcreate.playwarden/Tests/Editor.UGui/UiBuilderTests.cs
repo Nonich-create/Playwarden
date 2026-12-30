@@ -713,7 +713,8 @@ namespace Playwarden.Tools.UGui.Tests
 
             Assert.That(tools["build_ui"].Access, Is.EqualTo(AccessLevel.SceneWrite));
             Assert.That(tools["import_tmp_resources"].Access, Is.EqualTo(AccessLevel.AssetWrite));
-            Assert.That(tools.Values.Select(t => t.Modes), Is.All.EqualTo(ToolModes.Edit));
+            Assert.That(tools["check_font_glyphs"].Access, Is.EqualTo(AccessLevel.ReadOnly));
+            Assert.That(tools.Values.Where(t => t.Access != AccessLevel.ReadOnly).Select(t => t.Modes), Is.All.EqualTo(ToolModes.Edit));
         }
 
         private static void AssertSizes(string name, Vector2 container, Vector2 first, Vector2 second)

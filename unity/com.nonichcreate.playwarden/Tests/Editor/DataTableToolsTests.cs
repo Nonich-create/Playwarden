@@ -19,6 +19,7 @@ using Object = UnityEngine.Object;
 namespace Playwarden.Editor.Tests
 {
     /// <summary>The import goes through the real dispatcher and writes real assets, so that failures and undo are real too.</summary>
+    [Category("Slow")]
     public class DataTableToolsTests
     {
         private const string Folder = "Assets/PlaywardenDataTableTests";

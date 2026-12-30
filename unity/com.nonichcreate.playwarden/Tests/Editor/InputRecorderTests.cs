@@ -181,6 +181,7 @@ namespace Playwarden.Editor.Tests
 [UnityTest]
         public IEnumerator Nothing_is_recorded_while_the_game_is_paused()
         {
+            RequireNoWindow("An editor with a window can hand the input of a paused game to the game when it goes on.");
             yield return new EnterPlayMode(false);
             yield return Updates(3);
             TakeVirtualDevices();
@@ -927,6 +928,7 @@ namespace Playwarden.Editor.Tests
         [UnityTest]
         public IEnumerator Mouse_button_held_at_the_end_is_released_where_the_pointer_is()
         {
+            RequireNoWindow("The real mouse moves the pointer after the replay.");
             new GameObject("Probe").AddComponent<InputProbe>();
             yield return new EnterPlayMode(false);
             yield return Updates(3);
@@ -1087,6 +1089,14 @@ namespace Playwarden.Editor.Tests
         // ----- the rest -----
 
         // The virtual devices of the bridge stand for the real ones, which batchmode does not have.
+        private static void RequireNoWindow(string why)
+        {
+            if (!Application.isBatchMode)
+            {
+                Assert.Ignore(why + " Run without -Windowed.");
+            }
+        }
+
         private static void TakeVirtualDevices()
         {
             InputRecorder.IsRecorded = device => VirtualDevices.IsOurs(device) && (device is Keyboard || device is Mouse);

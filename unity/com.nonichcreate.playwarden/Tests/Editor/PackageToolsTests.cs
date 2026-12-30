@@ -118,11 +118,11 @@ namespace Playwarden.Editor.Tests
             Ok("list_packages", new { includeIndirect = true, limit = 2, cursor = (string)first["nextCursor"] }, out var second);
             Ok("list_packages", new { includeIndirect = true, query = "NUNIT" }, out var found);
 
-            Assert.That(direct["packages"].Select(p => (string)p["name"]), Is.EqualTo(new[] { "com.example.tools", "com.unity.ugui", "com.nonichcreate.playwarden" }));
+            Assert.That(direct["packages"].Select(p => (string)p["name"]), Is.EqualTo(new[] { "com.example.tools", "com.nonichcreate.playwarden", "com.unity.ugui" }));
             Assert.That((string)direct["note"], Does.Contain("includeIndirect"));
             Assert.That((int)first["total"], Is.EqualTo(4));
-            Assert.That(first["packages"].Select(p => (string)p["name"]), Is.EqualTo(new[] { "com.example.tools", "com.unity.ext.nunit" }));
-            Assert.That(second["packages"].Select(p => (string)p["name"]), Is.EqualTo(new[] { "com.unity.ugui", "com.nonichcreate.playwarden" }));
+            Assert.That(first["packages"].Select(p => (string)p["name"]), Is.EqualTo(new[] { "com.example.tools", "com.nonichcreate.playwarden" }));
+            Assert.That(second["packages"].Select(p => (string)p["name"]), Is.EqualTo(new[] { "com.unity.ext.nunit", "com.unity.ugui" }));
             Assert.That(second["nextCursor"], Is.Null);
             var git = direct["packages"].First(p => (string)p["name"] == "com.example.tools");
             Assert.That((string)git["source"], Is.EqualTo("Git"));

@@ -488,6 +488,7 @@ namespace Playwarden.Editor.Tests
         {
             // As Unity itself has written it.
             Assert.That(RegistryPrefs.KeyOf("UnityGraphicsQuality_h1669003810", Encoding.ASCII.GetBytes("UnityGraphicsQuality_h1669003810")), Is.EqualTo("UnityGraphicsQuality"));
+            Assert.That(RegistryPrefs.KeyOf("pwdprobe-т_h3722658194", Encoding.UTF8.GetBytes("pwdprobe-т_h3722658194")), Is.EqualTo("pwdprobe-т"));
 
             var utf8 = Encoding.UTF8.GetBytes("Золото_h1");
             var suffix = "_h" + RegistryPrefs.Hash(utf8, utf8.Length - 3);

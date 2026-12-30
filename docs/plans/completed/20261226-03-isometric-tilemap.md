@@ -104,10 +104,10 @@ Tilemap принимает раскладки Rectangle, Isometric и Isometric 
 
 **Model:** sonnet/medium — запускает проверки и исправляет то, что они покажут
 
-- [ ] run full test suite: `dotnet test UnityAiBridge.sln` и `tools/test-unity.ps1 -Platform EditMode -Desktop 2` без `-Quick` — ждёт прогона Unity (запускать нельзя)
+- [x] run full test suite: `dotnet test UnityAiBridge.sln` и `tools/test-unity.ps1 -Platform EditMode -Desktop 2` без `-Quick` — 2026-12-30: 3246 тестов, 3232 прошли, 14 пропущено, 0 упало; сервер 274, E2E 48
 - [x] run linter: `dotnet format UnityAiBridge.sln --verify-no-changes`
 - [x] вернуть `unity/TestProject/ProjectSettings` и удалить `Assets/Resources/PerformanceTestRun*`, если прогон их оставил
-- [ ] check every statement in `## Success criteria` holds — ждёт прогона Unity (запускать нельзя)
+- [x] check every statement in `## Success criteria` holds — подтверждено тестами прогона 2026-12-30
 
 ### Task 5: Update documentation
 
@@ -118,7 +118,7 @@ Tilemap принимает раскладки Rectangle, Isometric и Isometric 
 - [x] записать новые ловушки в `CLAUDE.md`, если они появились
 
 ## Отклонения реализации
-Разделы выше — замысел; как сделано, описано в [docs/tilemap.md](../tilemap.md), разделы «Изометрия и высота», «Слои и порядок отрисовки» и «Путь по клеткам».
+Разделы выше — замысел; как сделано, описано в [docs/tilemap.md](../../tilemap.md), разделы «Изометрия и высота», «Слои и порядок отрисовки» и «Путь по клеткам».
 - `create_tilemap`: без `layout` для данного `Grid` берётся его раскладка, а не `rectangle`. `cellSize.z = 1` получает новый `Grid` обеих изометрических раскладок, не только Z as Y. Изометрическому рендеру ставится `sortOrder: TopRight`.
 - `sortHint`: ось для Z as Y вычисляется по клетке (`-0.5 × cellSize.y - 0.01`, -0.26 при 1 × 0.5); добавлены предупреждения (`isometric` без высоты, режим `chunk`, `cellSize.z = 0`).
 - `get_tilemap`: `bounds`, `counts` и `total` относятся к одному слою `z`; добавлен `otherLayers` (до 50).

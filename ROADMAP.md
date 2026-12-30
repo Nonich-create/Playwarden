@@ -33,20 +33,20 @@
   ([docs/data-tables.md](docs/data-tables.md)). Не проверено: настоящая таблица баланса (раздел «Post-Completion» плана).
 - [20261225-06-input-recording](docs/plans/completed/20261225-06-input-recording.md) — запись ввода человека и сценариев агента и их повтор с паузами, значениями и снимками
   ([docs/playtest.md](docs/playtest.md)). Не проверено: настоящие устройства в руках человека (раздел «Post-Completion» плана).
-- [20261226-01-game-commands](docs/plans/20261226-01-game-commands.md) — методы, которые игра пометила атрибутом `AgentCommandAttribute`, агент видит и вызывает в Play Mode
+- [20261226-01-game-commands](docs/plans/completed/20261226-01-game-commands.md) — методы, которые игра пометила атрибутом `AgentCommandAttribute`, агент видит и вызывает в Play Mode
   без `execute_csharp` ([docs/playtest.md](docs/playtest.md)). Не проверено: настоящая игра.
-- [20261226-02-save-data](docs/plans/20261226-02-save-data.md) — сохранения игры: чтение, правка, снимок и возврат файлов `persistentDataPath` и `PlayerPrefs`
-  ([docs/playtest.md](docs/playtest.md)). Тесты Unity написаны, но ещё не запускались; настоящий реестр и macOS не проверены.
-- [20261226-03-isometric-tilemap](docs/plans/20261226-03-isometric-tilemap.md) — изометрические карты плиток с высотой, Sorting Layers и порядок отрисовки, путь по клеткам
-  ([docs/tilemap.md](docs/tilemap.md)). Тесты Unity написаны, но ещё не запускались; изометрия в настоящей 2D-игре не проверена.
-- [20261226-04-sprite-sheets](docs/plans/20261226-04-sprite-sheets.md) — нарезка листов спрайтов, Sprite Atlas, клипы на 4 или 8 направлений с контроллером
-  ([docs/tilemap.md](docs/tilemap.md), [docs/animation.md](docs/animation.md)). Тесты Unity написаны, но ещё не запускались; настоящий лист персонажа и атлас в сборке игры не проверены.
+- [20261226-02-save-data](docs/plans/completed/20261226-02-save-data.md) — сохранения игры: чтение, правка, снимок и возврат файлов `persistentDataPath` и `PlayerPrefs`
+  ([docs/playtest.md](docs/playtest.md)). Проверено на ключах настоящей игры в Windows; macOS не проверена.
+- [20261226-03-isometric-tilemap](docs/plans/completed/20261226-03-isometric-tilemap.md) — изометрические карты плиток с высотой, Sorting Layers и порядок отрисовки, путь по клеткам
+  ([docs/tilemap.md](docs/tilemap.md)). Изометрия в настоящей 2D-игре не проверена.
+- [20261226-04-sprite-sheets](docs/plans/completed/20261226-04-sprite-sheets.md) — нарезка листов спрайтов, Sprite Atlas, клипы на 4 или 8 направлений с контроллером
+  ([docs/tilemap.md](docs/tilemap.md), [docs/animation.md](docs/animation.md)). Настоящий лист персонажа и атлас в сборке игры не проверены.
 
 ## В планах
 
 | План | О чём |
 |---|---|
-| [20261226-05-localization](docs/plans/20261226-05-localization.md) | Локализация: таблицы строк, язык игры и глифы шрифтов. Сделана проверка глифов (`check_font_glyphs`), тесты Unity ещё не запускались; таблицы и язык ждут сеанса Unity: пакет `com.unity.localization` ставит только редактор |
+| [20261226-05-localization](docs/plans/20261226-05-localization.md) | Локализация: таблицы строк, язык игры и глифы шрифтов. Сделана проверка глифов (`check_font_glyphs`); таблицы и язык ждут сеанса Unity: пакет `com.unity.localization` ставит только редактор |
 | [20261226-06-font-assets](docs/plans/20261226-06-font-assets.md) | Сборка Font Asset TextMeshPro с нужными символами и подключение запасным шрифтом |
 | [20261226-07-external-import](docs/plans/20261226-07-external-import.md) | Импорт файла с диска сразу с настройками импорта и замена файла с сохранением ссылок |
 | [20261226-08-input-actions](docs/plans/20261226-08-input-actions.md) | Карты действий Input System: чтение и запись `.inputactions` |

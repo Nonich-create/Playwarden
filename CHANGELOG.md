@@ -4,6 +4,11 @@
 
 ## [Не выпущено]
 
+### Исправлено (первый полный прогон тестов и работа над настоящей 2D-игрой)
+- `create_particle_effect` отказывал в проекте с Renderer2D (`WRONG_PIPELINE_SHADER`): теперь берёт материал частиц URP. Круг частиц в таком проекте смотрит на камеру, а не лежит на земле.
+- `get_save_data`: ключи `PlayerPrefs` с кириллицей и другими не-ASCII буквами в имени не попадали в список.
+- `get_draw_order`: выключенный объект, указанный как `target`, считался нарисованным; карта в режиме SRPBatch сортируется целиком, а не по плиткам.
+
 ### Исправлено (смена редактора)
 - После `select_unity_instance` сервер мог спросить у нового редактора о команде, отправленной прежнему.
 
@@ -20,25 +25,25 @@
 ### Изменено (глифы шрифта)
 - `validate_ui`: `MISSING_FONT` для текстов TextMeshPro проверяет буквы так же, как `check_font_glyphs`: читает файлы-источники динамических шрифтов, ищет во всех запасных шрифтах (пустое место в списке поиск не обрывает), не считает тегами скобки вроде `<Жук>`. Эмодзи в запасных ассетах больше не скрывают прочие пропавшие символы начиная с U+2190.
 
-### Добавлено (листы спрайтов и анимации по направлениям, план `docs/plans/20261226-04-sprite-sheets.md`)
+### Добавлено (листы спрайтов и анимации по направлениям, план `docs/plans/completed/20261226-04-sprite-sheets.md`)
 - `slice_sprite_sheet`: нарезка картинки по сетке или по прозрачности; спрайты с прежними именами сохраняют ссылки, убрать используемый спрайт можно только с `allowRemove`.
 - `create_sprite_atlas`: Sprite Atlas V2 из папок, картинок и спрайтов с упаковкой сразу. Подробности — [docs/tilemap.md](docs/tilemap.md).
 - `create_directional_animations`: клипы на каждую пару действия и направления (4 или 8) и контроллер с 2D blend tree по `DirX`, `DirY` и переходами по `Action`. Подробности — [docs/animation.md](docs/animation.md).
 
-### Добавлено (изометрия и порядок отрисовки, план `docs/plans/20261226-03-isometric-tilemap.md`)
+### Добавлено (изометрия и порядок отрисовки, план `docs/plans/completed/20261226-03-isometric-tilemap.md`)
 - `create_tilemap`: параметры `layout` (`rectangle`, `isometric`, `isometricZAsY`) и `renderMode` (`chunk`, `individual`); ответ с `layout`, `renderMode`, `sortHint`. Отклоняются только шестиугольные сетки.
 - Высота: поле `z` у операций `paint_tiles` и параметр `z` у `get_tilemap`; `otherLayers` в его ответе называет другие слои с плитками.
 - `get_draw_order`: что поверх чего рисуется, режим и ось сортировки и где они заданы.
 - `find_tile_path`: кратчайший путь по клеткам карт одного `Grid`.
 - `set_settings` в `TagsAndLayers`: `addSortingLayers`; прямая запись `m_SortingLayers` теперь отклоняется. Подробности — [docs/tilemap.md](docs/tilemap.md).
 
-### Добавлено (сохранения игры, план `docs/plans/20261226-02-save-data.md`)
+### Добавлено (сохранения игры, план `docs/plans/completed/20261226-02-save-data.md`)
 - `get_save_data`: файлы в `persistentDataPath` (список или один файл: текст либо размер и SHA-256), ключи `PlayerPrefs` с типами и список снимков.
 - `set_save_data`: записывает и удаляет файлы и ключи одним вызовом — всё или ничего. Перед первой правкой сам делает снимок, если в этом сеансе редактора нет снимка нынешних сохранений (после `restore_saves` — снова); в Play Mode без снимка отказывает. Пути и имена изменённых ключей видны в истории операций; `set_save_data` и `snapshot_saves` не входят в `execute_batch`.
 - `snapshot_saves`, `restore_saves`, `delete_save_snapshot`: копия сохранений в `Library/UnityAiBridge/SaveSnapshots`, возврат её побайтово и удаление. До 20 снимков по 500 МБ и 10 000 файлов.
 - Подробности — [docs/playtest.md](docs/playtest.md). Ключи перечисляются только в Windows.
 
-### Добавлено (команды игры, план `docs/plans/20261226-01-game-commands.md`)
+### Добавлено (команды игры, план `docs/plans/completed/20261226-01-game-commands.md`)
 - `list_game_commands`: методы, которые игра пометила атрибутом с именем `AgentCommandAttribute` (объявляется в самой игре), с параметрами; в Play Mode — и число объектов.
 - `run_game_command`: вызывает такую команду в идущей игре без `execute_csharp`, на уровне `SceneWrite`. Непомеченный метод вызвать нельзя. Подробности — [docs/playtest.md](docs/playtest.md).
 

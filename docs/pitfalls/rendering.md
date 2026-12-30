@@ -23,5 +23,6 @@
 - Звук: `AudioSource.GetOutputData` начинает копить выход только после первого запроса (первый раз — нули), поэтому `get_audio_state` читает дважды; каналы берут
   по `AudioSettings.speakerMode`, а не из клипа. В batchmode звук смешивается не всегда: тест сигнала может пропускаться, проверять его с `-Windowed`.
 - Частицы: шейдер частиц Built-in в URP не пурпурный в снимке теста (у него нет тега `LightMode`), поэтому пригодность материала решает `PipelineInfo.ParticleObjection`, а не вид картинки.
+  У Renderer2D `defaultParticleMaterial` — материал спрайта без картинки частицы: `ParticleMaterial` берёт для него `ParticlesUnlit.mat` пакета URP.
   `Simulate` — только на копии, и её ссылки на объекты сцены (sub emitters) перенаправлять на копии или обнулять (`ParticleCopy.Redirect`): иначе моделируется и оригинал.
   Масштаб родителей копия берёт одним объектом-заменителем, а свой transform сохраняет: каждый `scalingMode` складывает масштабы по-своему (`ParticleCopy.Build`).

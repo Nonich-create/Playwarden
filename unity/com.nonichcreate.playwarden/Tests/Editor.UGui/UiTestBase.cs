@@ -15,6 +15,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
+using UnityEngine.TextCore.LowLevel;
 
 namespace Playwarden.Tools.UGui.Tests
 {
@@ -61,9 +62,16 @@ namespace Playwarden.Tools.UGui.Tests
             if (AreOwn)
             {
                 EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-                AssetDatabase.DeleteAsset(Folder);
-                AreOwn = false;
+                Delete();
             }
+        }
+
+        /// <summary>The font engine holds the file of the font that was loaded last, and Windows does not delete an open file.</summary>
+        internal static void Delete()
+        {
+            FontEngine.UnloadAllFontFaces();
+            Assert.That(AssetDatabase.DeleteAsset(Folder), Is.True, $"'{Folder}' was not deleted.");
+            AreOwn = false;
         }
     }
 
